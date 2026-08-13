@@ -181,7 +181,7 @@ class SearchBaseDialog(BaseDialogMixin):
             hold_menu.setToolTipsVisible(True)
 
             title = media.get("title")
-            print("")
+            print()
             CustomLogger.logger.debug(f"Creating Hold site menu for {title}")
 
             for site in hold_sites:
@@ -235,7 +235,7 @@ class SearchBaseDialog(BaseDialogMixin):
                     )
             
             CustomLogger.logger.debug("Finished Creating Hold site menu")
-            print("")
+            print()
             hold_btn.setEnabled(True)
             hold_btn.hold_menu = hold_menu
             hold_btn.setMenu(hold_menu)

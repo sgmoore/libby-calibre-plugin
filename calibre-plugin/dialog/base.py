@@ -485,9 +485,9 @@ class BaseDialogMixin(QDialog):
                     _("An error occured during sync: {err}").format(err=str(err))
                 )
                 return self.unhandled_exception(err, msg=_("Error synchronizing data"))
-            except RuntimeError as err:
+            except RuntimeError as err2:
                 # most likely because the UI has been closed before syncing was completed
-                CustomLogger.logger.warning("Error processing sync results: %s", err)
+                CustomLogger.logger.warning("Error processing sync results: %s", err2)
 
         worker.finished.connect(lambda value: loaded(value))
         worker.errored.connect(lambda err: errored_out(err))
@@ -659,8 +659,8 @@ class BaseDialogMixin(QDialog):
             return error_dialog(
                 self, _c("Unhandled exception"), msg, det_msg=fe, show=True
             )
-        except Exception as err:
-            CustomLogger.logger.exception(err)
+        except Exception as err2:
+            CustomLogger.logger.exception(err2)
 
     def create_hold(self, media, card):
         # create the hold
@@ -762,7 +762,7 @@ class BaseDialogMixin(QDialog):
         return book_id, mi
     
     def pickFirstCard(self, book, model):
-        for k, site in book.get("siteAvailabilities", {}).items():
+        for k in book.get("siteAvailabilities", {}):
             return next(iter(model.get_cards_for_library_key(k)),None,)       
 
     @enforce_types
@@ -809,10 +809,8 @@ class BaseDialogMixin(QDialog):
         library = model.get_library(model.get_website_id(card))
 
         book_id, mi = self.match_existing_book(book, library, format_id)
-        description = _(
-            "Downloading empty book for {book}".format(
-                book=as_unicode(get_media_title(book), errors="replace")
-            )
+        description = _("Downloading empty book for {book}").format(
+            book=as_unicode(get_media_title(book), errors="replace")
         )
         callback = Dispatcher(callBack)
         job = ThreadedJob(

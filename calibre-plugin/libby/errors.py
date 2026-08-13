@@ -12,7 +12,7 @@
 
 import json
 from http import HTTPStatus
-from typing import Dict, List
+from typing import ClassVar, Dict, List
 from urllib.error import HTTPError
 
 
@@ -47,47 +47,40 @@ class ClientError(Exception):
 class ClientConnectionError(ClientError):
     """Connection error"""
 
-    pass
 
 
 class ClientBadRequestError(ClientError):
     """Raised when an HTTP 401, or upstream_failure is received."""
 
-    pass
 
 
 class ClientUnauthorisedError(ClientError):
     """Raised when an HTTP 401 response is received."""
 
-    pass
 
 
 class ClientForbiddenError(ClientError):
     """Raised when an HTTP 403 response is received."""
 
-    pass
 
 
 class ClientNotFoundError(ClientError):
     """Raised when an HTTP 404 response is received."""
 
-    pass
 
 
 class ClientThrottledError(ClientError):
     """Raised when an HTTP 429 response is received."""
 
-    pass
 
 
 class InternalServerError(ClientError):
     """Raised when an HTTP 500 response is received."""
 
-    pass
 
 
 class ErrorHandler(object):
-    ERRORS_MAP: List[Dict] = [
+    ERRORS_MAP: ClassVar[List[Dict]] = [
         # Generic errors based on HTTP status code
         {"code": [HTTPStatus.BAD_REQUEST], "error": ClientBadRequestError},  # 400
         {"code": [HTTPStatus.UNAUTHORIZED], "error": ClientUnauthorisedError},  # 401

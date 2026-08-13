@@ -17,11 +17,11 @@ def enforce_types(func):
             bound_args = sig.bind(*args, **kwargs)
             for name, value in bound_args.arguments.items():
                 expected_type = func.__annotations__.get(name)
-                if expected_type and not expected_type == Any and not check_type(value, expected_type):
+                if expected_type and expected_type is not Any and not check_type(value, expected_type):
                     display_error(f"Argument '{name}' must be {expected_type}, got {type(value)} ({value})")
             result = func(*args, **kwargs)
 
-            if return_type and not return_type == Any and return_type is not None and not check_type(result, return_type):
+            if return_type and return_type is not Any and return_type is not None and not check_type(result, return_type):
                 display_error(f"Return value must be {return_type}, got {type(result)} ({result})")
             elif return_type is None and result is not None :
                 display_error(f"Expected no return value, but got {type(result)} ({result})")

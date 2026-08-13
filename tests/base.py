@@ -13,9 +13,10 @@ import json
 import logging
 import sys
 import unittest
+from email.message import Message
 from http.client import HTTPConnection
 from io import BytesIO
-from typing import Dict, Optional
+from typing import Dict
 from urllib.error import HTTPError
 
 test_logger = logging.getLogger(__name__)
@@ -46,10 +47,9 @@ class MockHTTPError(HTTPError):
         res_obj: Dict,
         url: str = "",
         msg: str = "",
-        headers: Optional[Dict] = None,
     ):
-        if not headers:
-            headers = {"content-type": "application/json"}
+        headers = Message()
+        headers["content-type"] = "application/json"
         super().__init__(
             url, code, msg, headers, BytesIO(json.dumps(res_obj).encode("ascii"))
         )

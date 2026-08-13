@@ -4,14 +4,12 @@ from typing import TYPE_CHECKING
 
 from calibre_plugins.overdrive_libby import PLUGIN_NAME , __version__   # pyright: ignore[reportMissingImports]   
 if TYPE_CHECKING :
-    from tools.CustomLogger import CustomLogger 
-    from tools.pretty_print import pp           
+    from tools.CustomLogger import CustomLogger
     from utils import rating_to_stars ,  generate_od_identifier , SimpleCache
 
 else :
-    from calibre_plugins.overdrive_libby.tools.CustomLogger import CustomLogger         
-    from calibre_plugins.overdrive_libby.tools.pretty_print import pp                   
-    from calibre_plugins.overdrive_libby.utils import rating_to_stars ,  generate_od_identifier , SimpleCache 
+    from calibre_plugins.overdrive_libby.tools.CustomLogger import CustomLogger
+    from calibre_plugins.overdrive_libby.utils import rating_to_stars ,  generate_od_identifier , SimpleCache
 
 from all import RunnableTests
 
@@ -54,8 +52,8 @@ class _CalibreTests(RunnableTests):
 
     def test__log_handler(self):    # FileName with two underscores means this may be run before other tests
 
-        print("")   # This test outputs some details to stdout, so we add a few carriage returns 
-        print("")   # to seperate the output of the test from the tests results
+        print()   # This test outputs some details to stdout, so we add a few carriage returns 
+        print()   # to seperate the output of the test from the tests results
         logger = CustomLogger.logger
 
         logger.log(0, "\n\n******* ERROR **** You Should NOT see this message ******\n\n")
@@ -65,7 +63,7 @@ class _CalibreTests(RunnableTests):
             logging.Formatter(f'[{PLUGIN_NAME}/{".".join([str(d) for d in __version__])}] %(levelname)-8s %(message)s')
         )
         logger.info("Format of custom logger output")
-        print("")   
+        print()   
         msg = "Level %s"
         logger.debug(msg, logging.DEBUG)
         logger.info(msg, logging.INFO)
@@ -73,10 +71,10 @@ class _CalibreTests(RunnableTests):
         logger.error(msg, logging.ERROR)
         logger.critical(msg, logging.CRITICAL)
         try:
-            1 / 0                                  # pyright: ignore[reportUnusedExpression]
+            1 / 0                                  # noqa: B018 # pyright: ignore[reportUnusedExpression]
         except:  # noqa
             logger.exception("Test divide by zero exception")
-        print("")
+        print()
 
         # Output the name of the test again so the status is more clearly associated with it.  
 

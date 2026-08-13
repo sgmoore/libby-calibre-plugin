@@ -11,7 +11,7 @@ import copy
 import sys
 from http.client import HTTPMessage
 from urllib.request import Request
-from typing import List, Dict, Any, Optional
+from typing import ClassVar, List, Dict, Any, Optional
 
 
 
@@ -139,7 +139,7 @@ class Redactor:
     # numbers and hence we try to redact them. The difficultly is they appear as values against card_id
     # which is easily handled, but also the card_id's are uses as keys in the summary which means we 
     # need to keep a record of these ids and masked as keys that used them.
-    card_ids : List[str] = []
+    card_ids : ClassVar[List[str]] = []
  
     # Most of the functions are only called from CustomLogger or from Redactor itself.
     # Exception are redact_sensitive_data_as_json which is called when we save the search
@@ -352,7 +352,6 @@ class Redactor:
                            
             except Exception as e:
                 CustomLogger.logger.error("%s: Error redacting data : %s" , prefix, str(e))                
-                pass
         else:
             CustomLogger.logger.warning("%s: WARNING : data is not redacted of Sensitive Data ",prefix )
             
@@ -372,7 +371,6 @@ class Redactor:
                 CustomLogger.logger.debug("%s\n%s\n", prefix , redacted )            
             except Exception as e:
                 CustomLogger.logger.error("%s: Error redacting data : %s" , prefix, str(e))                
-                pass
         else:
             CustomLogger.logger.debug("%s: WARNING : May contain Sensitive Data\n%s\n",prefix,  data)            
 

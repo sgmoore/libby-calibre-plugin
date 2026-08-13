@@ -17,7 +17,7 @@ import sys
 from calibre.constants import DEBUG
 from calibre.customize import InterfaceActionBase
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, ClassVar, List
 
 if TYPE_CHECKING:
     from calibre.utils.localization import _
@@ -58,7 +58,7 @@ class ActionLibby(InterfaceActionBase):
 
     name = "OverDrive Libby"
     description = _("Import loans from your OverDrive Libby account")
-    supported_platforms = ["windows", "osx", "linux"]
+    supported_platforms: ClassVar[List[str]] = ["windows", "osx", "linux"]
     author = "ping"
     version = __version__
     minimum_calibre_version = (5, 34, 0)

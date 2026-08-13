@@ -535,8 +535,7 @@ class AdvancedSearchDialogMixin(SearchBaseDialog):
                     lastPageNo = results["links"]["last"]["page"]
                     CustomLogger.logger.debug(f'lastPageNo = {lastPageNo}')
 
-                    if (lastPageNo > self.maximum_number_of_pages) :
-                        self.maximum_number_of_pages = lastPageNo
+                    self.maximum_number_of_pages = max(self.maximum_number_of_pages, lastPageNo)
                 except Exception as e3:
                     CustomLogger.logger.exception(e3)
                     

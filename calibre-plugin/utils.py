@@ -189,8 +189,8 @@ def slugify(value: str, allow_unicode: bool = False) -> str:
     """
     if allow_unicode:
         value = unicodedata.normalize("NFKC", value)
-        value = re.sub(r"[^\w\s-]", "", value, flags=re.U).strip().lower()
-        return re.sub(r"[-\s]+", "-", value, flags=re.U)
+        value = re.sub(r"[^\w\s-]", "", value, flags=re.UNICODE).strip().lower()
+        return re.sub(r"[-\s]+", "-", value, flags=re.UNICODE)
     value = (
         unicodedata.normalize("NFKD", value).encode("ascii", "ignore").decode("ascii")
     )

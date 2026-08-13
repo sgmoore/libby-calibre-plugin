@@ -115,7 +115,7 @@ class LibbyClientTests(BaseTests):
                     "Fulfilling.. %s: %s %s", loan["title"], format_id, file_ext
                 )
                 tested_epub = True
-                _, openbook, rosters = self.client.process_ebook(loan)
+                _, _openbook, _rosters = self.client.process_ebook(loan)
             elif file_ext == "acsm" and not tested_magazine:
                 self.logger.info(
                     "Fulfilling.. %s: %s %s", loan["title"], format_id, file_ext

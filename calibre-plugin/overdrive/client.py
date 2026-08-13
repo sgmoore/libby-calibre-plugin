@@ -16,7 +16,7 @@ import logging
 from dataclasses import dataclass, field
 from http.client import HTTPException
 from io import BytesIO
-from socket import error as SocketError, timeout as SocketTimeout
+from socket import timeout as SocketTimeout
 from ssl import SSLError
 from typing import Dict, List, Optional, Union
 from urllib.error import HTTPError, URLError
@@ -253,7 +253,7 @@ class OverDriveClient(object):
             except (
                 SSLError,
                 SocketTimeout,
-                SocketError,
+                OSError,   # Was SocketError but this is just an alias for OSError
                 URLError,  # URLError is base of HTTPError
                 HTTPException,
                 ConnectionError,

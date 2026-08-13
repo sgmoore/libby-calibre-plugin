@@ -401,10 +401,8 @@ class MagazinesDialogMixin(BaseDialogMixin):
             return error_dialog(
                 self,
                 _("Add Magazine"),
-                _(
-                    "{media} is not a downloadable magazine".format(
-                        media=media["title"]
-                    )
+                _("{media} is not a downloadable magazine").format(
+                    media=media["title"]
                 ),
                 det_msg=json.dumps(media, indent=2),
                 show=True,
@@ -448,10 +446,8 @@ class MagazinesDialogMixin(BaseDialogMixin):
             self,
             _("Add Magazine"),
             _(
-                "Added {magazine} for monitoring.\nClick OK to refresh, or the ESC key to continue without.".format(
-                    magazine=media["title"]
-                )
-            ),
+                "Added {magazine} for monitoring.\nClick OK to refresh, or the ESC key to continue without."
+            ).format(magazine=media["title"]),
             show_copy_button=False,
             show=True,
         ):

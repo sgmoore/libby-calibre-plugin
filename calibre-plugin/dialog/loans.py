@@ -181,9 +181,11 @@ class LoansDialogMixin(BaseDialogMixin):
 
         website = "overdrive.com" if PREFS[PreferenceKeys.PREFER_OVERDRIVE_WEBSITES] else "libbyapp.com"
         self.download_btn = DefaultQPushButton(
-            _c(f"Open in {website}"), self.resources[PluginImages.Download], self
+            _c("Open in %s") % website, self.resources[PluginImages.Download], self
         )
-        self.download_btn.setToolTip(_(f"Open loan in {website} website"))
+        self.download_btn.setToolTip(_("Open loan in %s website") % website)
+
+        
         self.download_btn.clicked.connect(self.download_btn_clicked)
         widget.layout.addWidget(
             self.download_btn,
@@ -275,8 +277,8 @@ class LoansDialogMixin(BaseDialogMixin):
 
         website = "overdrive.com" if PREFS[PreferenceKeys.PREFER_OVERDRIVE_WEBSITES] else "libbyapp.com"
      
-        text = _c(f"Open in {website}")
-        tooltip = _(f"Open loan in {website} website")
+        text = _c("Open in %s") % website
+        tooltip = _("Open loan in %s website") % website
         selection_model = self.loans_view.selectionModel()
 
         self.download_btn.setEnabled(True)
@@ -298,7 +300,6 @@ class LoansDialogMixin(BaseDialogMixin):
         self.download_btn.setText(text)
         self.download_btn.setToolTip(tooltip)                    
 
-        return
 
     def loans_view_context_menu_requested(self, pos):
         selection_model = self.loans_view.selectionModel()
@@ -451,8 +452,8 @@ class LoansDialogMixin(BaseDialogMixin):
         if job.failed:
             try :
                 CustomLogger.logger.exception(job.exception)
-            except :  # noqa: E722
-                pass
+            except :  # noqa: E722, S110
+                pass  
             self.unhandled_exception(job.exception, msg=_c("Failed to create calibre entry"))
 
         self.gui.status_bar.show_message(job.description + " " + _c("finished"), 5000)      
@@ -779,7 +780,7 @@ class LoansDialogMixin(BaseDialogMixin):
         if job.failed:
             try :
                 CustomLogger.logger.exception(job.exception)
-            except :  # noqa: E722
+            except :  # noqa: E722, S110
                 pass
             # self.gui.job_exception(job, dialog_title=_c("Failed to download e-book"))
             self.unhandled_exception(job.exception, msg=_c("Failed to download e-book"))
