@@ -1,6 +1,43 @@
 # Never enforce `E501` (line length violations).
 # E203: https://github.com/psf/black/issues/1437
-lint.ignore = ["E501"]
+lint.ignore = ["E501"
+
+# New version of ruff adds lots more rules and generates hundreds of warnings. Too many to handle at once, so they
+# are all disabled below and will be sorted one by one
+
+
+, "FA100"   # Add `from __future__ import annotations` to simplify `typing.Dict`
+ 
+, "N999"    # Invalid module name 
+
+, "TC004"   # Move import `calibre.utils.localization._` out of type-checking block. Import is used for more than type hinting.
+ 
+, "DTZ005"  # `datetime.datetime.now()` called without a `tz` argument
+, "DTZ006"  # `datetime.datetime.xxx  called without a `tz` argument
+
+# The following are unnecessary
+
+, "BLE001"  # Do not catch blind exception: `Exception`
+
+, "I001"    # Import block is un-sorted or un-formatted
+, "SIM102"  # Use a single `if` statement instead of nested `if` statements
+, "C403"    # Unnecessary list comprehension (rewrite as a set comprehension)           
+, "UP031"   # Use format specifiers instead of percent format
+, "SIM103"  # Return the condition directly
+, "PIE808"  # Unnecessary `start` argument in `range`
+, "UP004"   # Class xxx inherits from `object`
+, "RUF100"  # Unused `noqa` directive 
+, "UP032"   # Use f-string instead of `format` call
+, "C414"    # Unnecessary `list()` call within `sorted()`
+, "C408"    # Unnecessary `dict()` call (rewrite as a literal)
+
+
+] 
+
+
+# Sorting imports
+# Blind Exceptions 
+# Future annotations
 
 # Assume Python 3.8 because calibre
 target-version = "py38"
@@ -9,3 +46,5 @@ target-version = "py38"
 [lint.per-file-ignores]
 "__init__.py" = ["F401"]
   
+[lint.flake8-gettext]
+function-names = ["_", "_c", "ngettext", "pgettext"]

@@ -11,7 +11,7 @@
 #
 from collections import namedtuple
 from functools import cmp_to_key
-from typing import Dict, List, Optional
+from typing import ClassVar, Dict, List, Optional
 
 from calibre.constants import DEBUG as CALIBRE_DEBUG
 from calibre.gui2 import elided_text
@@ -182,7 +182,7 @@ def get_waitdays_integer(title:str , key:str , dict:Dict) -> int:
             CustomLogger.log_and_format(dict , "Warning Check Not Available but wait days <= 0 ")
 
         if GuiMode.IsAvailable :
-            CustomLogger.log_simple_string(f"{dbg}{key} {title:<30} : Available= {str(isAvailable):<5} {availabilityType} {available_copies:>3} available Owned= {str(isOwned):<5} {owned_copies:>2} owned {holds_count:>3} held & wait time ≈ {wait_days:3} days : lucky_day_copies = {lucky_day_copies:>2}"  )
+            CustomLogger.log_simple_string(f"{dbg}{key} {title:<30} : Available= {isAvailable!s:<5} {availabilityType} {available_copies:>3} available Owned= {isOwned!s:<5} {owned_copies:>2} owned {holds_count:>3} held & wait time ≈ {wait_days:3} days : lucky_day_copies = {lucky_day_copies:>2}"  )
 
 
     if (available_copies > 0 or isAvailable or availabilityType == "always" or lucky_day_copies > 0)  :
@@ -212,8 +212,7 @@ def get_waitdays_description(media:Dict, for_sorting=False) -> str:
             if wait_days == 0:
                 return "" 
 
-            if (wait_days < smallestWaitDays) :
-                smallestWaitDays = wait_days
+            smallestWaitDays = min(smallestWaitDays, wait_days)
                     
         if (smallestWaitDays == NEVER_AVAILABLE) :
             return str(NEVER_AVAILABLE) if for_sorting else "n/a"
@@ -292,7 +291,7 @@ CREATOR_ROLE_TRANSLATION = {
 
 
 class LibbyModel(QAbstractTableModel):
-    column_headers: List[str] = []
+    column_headers: ClassVar[List[str]] = []
     DisplaySortRole = Qt.UserRole + 1000
 
     def __init__(self, parent, synced_state=None, db=None):
@@ -416,7 +415,7 @@ class LibbyLoansModel(LibbyModel):
     Underlying data model for the Loans table view
     """
 
-    column_headers = [
+    column_headers: ClassVar[List[str]] = [
         _c("Title"),
         _c("Author"),
         _("Expire Date"),
@@ -693,7 +692,7 @@ class LibbyHoldsModel(LibbyModel):
     Underlying data model for the Holds table view
     """
 
-    column_headers = [
+    column_headers: ClassVar[List[str]] = [
         _c("Title"),
         _c("Author"),
         _("Hold/Expire Date"),
@@ -917,7 +916,7 @@ class LibbyCardsModel(LibbyModel):
     Underlying data model for the Library Cards combobox
     """
 
-    column_headers = ["Card"]
+    column_headers: ClassVar[List[str]] = ["Card"]
 
     def __init__(self, parent, synced_state=None, db=None):
         super().__init__(parent, synced_state, db)
@@ -969,7 +968,7 @@ class LibbyMagazinesModel(LibbyModel):
     Underlying data model for the Magazines table view
     """
 
-    column_headers = [_c("Title"), _("Release Date"), _("Library Card"), _("Borrowed")]
+    column_headers: ClassVar[List[str]] = [_c("Title"), _("Release Date"), _("Library Card"), _("Borrowed")]
     filter_hide_magazines_already_in_library = False
     is_borrowed_key = "__is_borrowed"
 
@@ -1107,7 +1106,7 @@ class LibbySearchModel(LibbyModel):
     Underlying data model for the Search table view
     """
 
-    column_headers = [
+    column_headers: ClassVar[List[str]] = [
         _c("Title"),
         _c("Author"),
         _c("Published"),

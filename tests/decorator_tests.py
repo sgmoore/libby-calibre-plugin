@@ -1,6 +1,6 @@
 # This file does not contain any tests, but serves as a template for future test files.
 
-from typing import Dict , List, TYPE_CHECKING
+from typing import Any, Dict , List, TYPE_CHECKING
 from all import RunnableTests
 from urllib.request import Request
 
@@ -20,25 +20,31 @@ def method(data: Dict, s : str , b : bool ) -> str : # type hints guide the deco
 
 @enforce_types
 def method2(data: Dict, s : str , b : bool ) -> str :
-    return True # pyright: ignore[reportReturnType]
+    bad_value: Any = True   # deliberately wrong type, laundered through Any so static checkers don't flag it
+    return bad_value
 
 def method3(data: Dict, s : str , b : bool ) -> str :
-    return True # pyright: ignore[reportReturnType]
+    bad_value: Any = True   # deliberately wrong type, laundered through Any so static checkers don't flag it
+    return bad_value
 
 @enforce_types
 def method4(data: Dict, s : str , b : bool ) -> None :
-    return True # pyright: ignore[reportReturnType]
+    bad_value: Any = True   # deliberately wrong type, laundered through Any so static checkers don't flag it
+    return bad_value
 
 def method5(data: Dict, s : str , b : bool ) -> None :
-    return True # pyright: ignore[reportReturnType]
+    bad_value: Any = True   # deliberately wrong type, laundered through Any so static checkers don't flag it
+    return bad_value
 
 @enforce_types
 def method_with_generic_return1(s : str , b : bool ) -> List[str] :
-    return True # pyright: ignore[reportReturnType]
+    bad_value: Any = True   # deliberately wrong type, laundered through Any so static checkers don't flag it
+    return bad_value
 
 @enforce_types
 def method_with_generic_return2(s : str , b : bool ) -> List[str] :
-    return [1, 2 , 3] # pyright: ignore[reportReturnType]
+    bad_value: Any = [1, 2, 3]   # deliberately wrong element type, laundered through Any so static checkers don't flag it
+    return bad_value
 
 def method_with_generic_return3(s : str , b : bool ) -> List[str] :
     return ['a', 'b' , 'c']

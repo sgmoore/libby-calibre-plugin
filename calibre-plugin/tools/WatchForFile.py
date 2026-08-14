@@ -89,7 +89,7 @@ def is_file_ready(path: str, extension: str) -> bool:
             else:
                 # Default for other types: just ensure it's not empty
                 return os.path.getsize(path) > 0
-    except (IOError, OSError, ET.ParseError, zipfile.BadZipFile):
+    except (OSError, ET.ParseError, zipfile.BadZipFile):
         CustomLogger.log_simple_string(f'{path} did not validate')
         return False
 

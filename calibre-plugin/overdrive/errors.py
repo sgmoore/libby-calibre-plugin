@@ -44,4 +44,3 @@ class ClientError(Exception):
 class ClientConnectionError(ClientError):
     """Connection error"""
 
-    pass

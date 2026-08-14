@@ -468,7 +468,7 @@ class CustomMagazineDownload(LibbyDownload):
                 _("Getting loan details"),
             )
         )
-        download_base, openbook, rosters = libby_client.process_ebook(loan)
+        _download_base, openbook, rosters = libby_client.process_ebook(loan)
         cover_url = OverDriveClient.get_best_cover_url(loan)
         if cover_url:
             cover_path: Optional[Path] = book_folder.joinpath("cover.jpg")

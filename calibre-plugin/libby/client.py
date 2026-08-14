@@ -19,7 +19,7 @@ from datetime import datetime, timezone
 from http.client import HTTPException
 from http.cookiejar import CookieJar
 from io import BytesIO
-from socket import error as SocketError, timeout as SocketTimeout
+from socket import timeout as SocketTimeout
 from ssl import SSLError
 from typing import Dict, List, Optional, Tuple, Union
 from urllib import parse, request
@@ -333,7 +333,7 @@ class LibbyClient(object):
         )
         for i, fmt in enumerate(formats, start=1):
             try:
-                dt = datetime.strptime(value, fmt)
+                dt = datetime.strptime(value, fmt) # noqa : DTZ007 # Code appears to work, so ignore this warning for now 
                 if not dt.tzinfo:
                     dt = dt.replace(tzinfo=timezone.utc)
                 return dt
@@ -521,7 +521,7 @@ class LibbyClient(object):
             except (
                 SSLError,
                 SocketTimeout,
-                SocketError,
+                OSError,   # Was SocketError but this is just an alias for OSError
                 URLError,  # URLError is base of HTTPError
                 HTTPException,
                 ConnectionError,
@@ -1225,8 +1225,7 @@ class LibbyClient(object):
         :return:
         """
         tag_copy = dict(tag)  # use a copy
-        if "taggings" in tag_copy:
-            del tag_copy["taggings"]
+        tag_copy.pop("taggings", None)
         params = {"tag": tag_copy}
 
         tag_name = tag_copy["name"]

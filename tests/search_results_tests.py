@@ -21,7 +21,7 @@
 import os
 import json
 
-from typing import Dict , TYPE_CHECKING
+from typing import Dict , Optional, TYPE_CHECKING
 from re import sub, IGNORECASE
 from os.path import dirname
 
@@ -153,7 +153,7 @@ class Search_results(RunnableTests):
 
     def _check_book(self, book : Dict) :
 
-        seriesName = ""
+        seriesName: Optional[str] = ""
         seriesNo = ""
         try :
             self.title  = book.get("title")
@@ -225,12 +225,12 @@ class Search_results(RunnableTests):
             book['seriesDescription'] = unsafe_get_series(book, False) 
 
         sorted_list = sorted(list , key=lambda d: d['seriesDescription'])
-        lastBook = dict()
+        lastBook: Dict = dict()
         lastSeriesName = ""
-        lastSeriesNo = 0
+        lastSeriesNo = 0.0
         for book in sorted_list :
             seriesName = ""
-            seriesNo = 0
+            seriesNo = 0.0
             readingOrder = ""
             ds = book.get("detailedSeries")
             if ds is not None :                       
@@ -251,7 +251,7 @@ class Search_results(RunnableTests):
                     seriesNo = float(leading_numbers)
 
             if (seriesName != lastSeriesName) :
-                lastSeriesNo = 0
+                lastSeriesNo = 0.0
 
           #  print(book['title'] + " " + seriesName + " " + str(seriesNo) + " vs " + lastSeriesName + " " + str(lastSeriesNo), flush=True)
 
@@ -279,7 +279,7 @@ class Search_results(RunnableTests):
             book['waitDaysSortDescription'] = get_waitdays_description(book, True)
 
         sorted_list = sorted(list , key=lambda d: d['waitDaysSortDescription'])
-        lastBook = dict()
+        lastBook: Dict = dict()
 
         lastWaitDays = 0 
         for book in sorted_list :
