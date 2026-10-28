@@ -87,3 +87,5 @@ gitleaks_repo.cmd
 node_modules
 package.json
 package-lock.json
+decode_chip.py
+Personal_Notes.md

@@ -51,9 +51,10 @@ from ..models import (
 )
 from ..overdrive import OverDriveClient
 from ..utils import PluginImages
-from ..workers import OverDriveLibraryMediaWorker
+from ..tools.CustomLogger import CustomLogger
+from ..workers import MagazinesWorker, OverDriveLibraryMediaWorker
 
-from typing import TYPE_CHECKING
+from typing import Optional, TYPE_CHECKING
 
 if TYPE_CHECKING:
     from ..tools.lint_helper import load_translations
@@ -228,6 +229,65 @@ class MagazinesDialogMixin(BaseDialogMixin):
             self.hide_title_already_in_lib_pref_changed_magazines
         )
 
+        # The magazines need OverDrive calls that take a while, so they are only fetched (in a background
+        # thread) once the Magazines tab is shown after a sync.
+        self._magazines_thread: Optional[QThread] = None
+        self._magazines_refetch = False
+        self._magazines_stale = True
+        self.tabs.currentChanged.connect(self.magazines_tab_changed)
+
+    def magazines_tab_changed(self, index: int):
+        if index == self.magazines_tab_index:
+            self.update_magazines_if_needed()
+
+    def update_magazines_if_needed(self):
+        if self._magazines_stale and self.tabs.currentIndex() == self.magazines_tab_index:
+            self._magazines_stale = False
+            self.start_magazines_update()
+
+    def start_magazines_update(self):
+        if self._magazines_thread is not None:
+            self._magazines_refetch = True  # run again when the current fetch finishes
+            return
+
+        subscriptions = PREFS[PreferenceKeys.MAGAZINE_SUBSCRIPTIONS]
+        if not subscriptions:
+            return
+
+        thread = QThread()
+        worker = MagazinesWorker()
+        worker.setup(self.overdrive_client, self.media_cache, subscriptions)
+        worker.moveToThread(thread)
+        thread.worker = worker  # type: ignore[attr-defined]  # keeps the worker alive, as in _get_sync_thread
+        thread.started.connect(worker.run)
+
+        def done():
+            thread.quit()
+            thread.wait()
+            self._magazines_thread = None
+            if self._magazines_refetch:
+                self._magazines_refetch = False
+                self.start_magazines_update()
+
+        def loaded(subbed_magazines: list):
+            done()
+            try:
+                self.magazines_model.sync_subscriptions(subbed_magazines)
+            except RuntimeError as err:
+                CustomLogger.logger.warning("Error showing magazines: %s", err)  # UI closed while fetching
+
+        def errored_out(err: Exception):
+            done()
+            try:
+                self.status_bar.showMessage(_("Unable to get magazines: {err}").format(err=str(err)))
+            except RuntimeError as err2:
+                CustomLogger.logger.warning("Error showing magazines: %s", err2)
+
+        worker.finished.connect(loaded)
+        worker.errored.connect(errored_out)
+        self._magazines_thread = thread
+        thread.start()
+
     def loan_added_magazines(self, loan: Dict):
         self.magazines_model.add_loan(loan)
 
@@ -243,6 +303,8 @@ class MagazinesDialogMixin(BaseDialogMixin):
         self.magazines_refresh_btn.setEnabled(True)
         self.magazines_model.sync(value)
         self.cards_model.sync(value)
+        self._magazines_stale = True
+        self.update_magazines_if_needed()
 
     def do_magazine_borrow_action(self):
  
@@ -281,6 +343,7 @@ class MagazinesDialogMixin(BaseDialogMixin):
             self.magazines_borrow_btn.setEnabled(
                 not magazine.get(self.magazines_model.is_borrowed_key, False)
             )
+            self.update_borrow_btn_text(magazine, self.magazines_borrow_btn)
             self.status_bar.showMessage(get_media_title(magazine), 3000)
 
     def magazines_view_context_menu_requested(self, pos):

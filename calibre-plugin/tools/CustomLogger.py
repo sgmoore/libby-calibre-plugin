@@ -9,6 +9,7 @@ import logging
 import re
 import copy
 import sys
+from dataclasses import is_dataclass, asdict
 from http.client import HTTPMessage
 from urllib.request import Request
 from typing import ClassVar, List, Dict, Any, Optional
@@ -18,13 +19,14 @@ from typing import ClassVar, List, Dict, Any, Optional
 from calibre.constants import DEBUG as CALIBRE_DEBUG
 from calibre.utils.logging import Log, DEBUG as LOGGING_DEBUG
 
+
 from .. import PLUGIN_NAME, __version__
 from .CalibreLogHandler import CalibreLogHandler
 
 from .decorators import enforce_types
 from .pretty_print import pp 
 from ..compat import RedactableTypes , RedactableHeaders
-
+from .guiMode import GuiMode
 
 class classproperty(property):
     def __get__(self, instance, cls):
@@ -42,9 +44,8 @@ def static_init(cls):
     name = f"CL-calibre_plugins.{PLUGIN_NAME}"
 
     cls.logger = logging.getLogger(name)
-            
-    cls.ch = CalibreLogHandler(Log(LOGGING_DEBUG))
 
+    cls.ch = CalibreLogHandler(Log(LOGGING_DEBUG))
 
     cls.ch.setLevel(logging.DEBUG)
     cls.ch.setFormatter(
@@ -113,7 +114,11 @@ class CustomLogger:
             return
 
         CustomLogger.log_simple_string(f"REQUEST: {req.get_method()} {endpoint_url}\n")
-        Redactor._redact_and_log_headers(req.headers, "REQ HEADERS")    
+        # req.headers is a real dict at runtime, but typeshed declares Request.headers
+        # as the more abstract MutableMapping[str, str] - coerce explicitly rather
+        # than widen RedactableHeaders, since the redaction helpers below only ever
+        # recurse into an actual dict/list (isinstance(obj, dict), not Mapping).
+        Redactor._redact_and_log_headers(dict(req.headers), "REQ HEADERS")
 
         if data:
             Redactor._redact_and_log(data , "REQ BODY:")
@@ -127,8 +132,11 @@ class CustomLogger:
 
         Redactor._redact_and_log_headers(response.info() , "RES HEADERS")    
 
-
-
+    @staticmethod
+    def print_stack_trace(message : str = "") -> None :
+        import traceback
+        stack_trace = ''.join(traceback.format_stack())
+        CustomLogger.log_simple_string(f"StackTrace {message}\r\n:{stack_trace}\r\n")
 
 # this doesn't guarantee that sensitive data will be redacted fully # it's just a best effort attempt
 
@@ -144,6 +152,15 @@ class Redactor:
     # Most of the functions are only called from CustomLogger or from Redactor itself.
     # Exception are redact_sensitive_data_as_json which is called when we save the search
     # results to json file and redact_simple_string
+
+    @staticmethod
+    @enforce_types
+    def redact_sensitive_data_from_simple_string(data : str  , prefix=None , isTest = False) :
+        if prefix is None: 
+            prefix = Redactor._get_original_caller()
+
+        redacted = Redactor._redact_sensitive_data(data, prefix, isTest)
+        return redacted
 
 
     @staticmethod
@@ -201,17 +218,22 @@ class Redactor:
     def _rename_nested_keys(data, key_map):
         if isinstance(data, dict):
             # for k, v in data.items() :
-            #     print (f"rename_nested_keys testing dict {k} ")
+            #    print (f"rename_nested_keys testing dict {k}  ")
             return {
                 key_map.get(k, k): Redactor._rename_nested_keys(v, key_map)
                 for k, v in data.items()
             }
-        elif isinstance(data, list):
-            # for item in data :
-            #     print (f"rename_nested_keys testing list {item} ")
+        elif isinstance(data, list):           
+            for i, item in enumerate(data):
+                # print (f"rename_nested_keys testing list {item} ")
+                if isinstance(item, str) :
+                    for card_id in Redactor.card_ids :
+                        if card_id == item :
+                            data[i] = Redactor._mask_every_second_character(card_id)
+
             return [Redactor._rename_nested_keys(item, key_map) for item in data]
         else:
-            # print (f"rename_nested_keys return data of type {type(data)}")
+            # print (f"rename_nested_keys return data of type {type(data)} from {parent_key}" )
             return data
     
     @staticmethod
@@ -220,10 +242,11 @@ class Redactor:
 
             for key in obj:
                 if key.lower() == target_key.lower():
-                    old_value = obj[key] 
-                    # print(f"found {key}  {old_value} {len(old_value)}")
-                    new_value = "*" * len(old_value)
-                    obj[key] = new_value
+                    old_value = obj[key]
+                    # Some redacted fields (e.g. cardId) are ints, not just strings,
+                    # now that dataclasses are expanded before we get here.
+                    if old_value is not None:
+                        obj[key] = "*" * len(str(old_value))
                 else:
                     Redactor._redact_key(obj[key], target_key)
         elif isinstance(obj, list):
@@ -236,11 +259,12 @@ class Redactor:
 
             for key in obj:
                 if key.lower() == target_key.lower():
-                    bearer_token = obj[key] 
-                    #print(f"found {key}  {bearer_token} {len(bearer_token)}")
-                    prefixLen = len("Bearer ")
-                    bearer_token = bearer_token[:prefixLen] + "*" * int(len(bearer_token[prefixLen :]) / 10)
-                    obj[key] = bearer_token
+                    bearer_token = obj[key]
+                    if bearer_token is not None:
+                        bearer_token = str(bearer_token)
+                        prefixLen = len("Bearer ")
+                        bearer_token = bearer_token[:prefixLen] + "*" * int(len(bearer_token[prefixLen :]) / 10)
+                        obj[key] = bearer_token
                 else:
                     Redactor._redact_token(obj[key], target_key)
         elif isinstance(obj, list):
@@ -253,15 +277,14 @@ class Redactor:
 
             for key in obj:
                 if key.lower() == target_key.lower():
-                    old_value = obj[key] 
-                    #print(f"found {key}  {old_value} {len(old_value)}")
-                    new_value = Redactor._mask_every_second_character(old_value) 
-                    obj[key] = new_value
+                    old_value = obj[key]
+                    if old_value is not None:
+                        obj[key] = Redactor._mask_every_second_character(str(old_value))
                 else:
                     Redactor._mask_key(obj[key], target_key)
         elif isinstance(obj, list):
             for item in obj:
-                Redactor._mask_key(item, target_key)                
+                Redactor._mask_key(item, target_key)
 
     @staticmethod
     def _replace_preserve_length(text, prefix):
@@ -274,19 +297,51 @@ class Redactor:
         pattern = rf"^{prefix}.*" 
         return re.sub(pattern, _replacer, text, flags=re.MULTILINE)
 
-   
+    @classmethod
+    @enforce_types
+    def update_key_recursive(cls, dict1 : dict, key : str) -> None :
+        for k, v in dict1.items():
+            if k == key :
+                dict1[k] = "xxxxx"
+        
+            # If the value is a dictionary, search recursively
+            if isinstance(v, dict):
+                cls.update_key_recursive(v, key)
+                
+    
+
+
+
 
     @staticmethod
     def _get_original_caller() :
-        return sys._getframe(2).f_code.co_name    # frame(0) is this function; 
+        name = sys._getframe(2).f_code.co_name    # frame(0) is this function; 
                                                   # frame(1) is the caller (eg redact_dict)
                                                   # frame(2) is the original caller (eg the test)
+        if name == 'wrapper' :                      # if frame(2) is wrapper
+            name = sys._getframe(3).f_code.co_name  # then we need to look one level deeper
+        return name
 
-
-
+  
 
   
  
+    @staticmethod
+    def _make_deep_copy(obj):
+        # We need to make a deep copy of obj and redact or re-format the copy, 
+        # leaving the original intact. 
+        # The redact_key/mask_key/rename_nested_keys helpers below (and json.dumps in
+        # pp()) only know how to recurse into dict/list, so any dataclass instances
+        # (e.g. LibbyTagsRoot) need converting to plain dicts first, or they're
+        # silently skipped by redaction and blow up json-based pretty-printing.
+        if is_dataclass(obj) and not isinstance(obj, type):
+            return asdict(obj)
+        if isinstance(obj, dict):
+            return {k: Redactor._make_deep_copy(v) for k, v in obj.items()}
+        if isinstance(obj, list):
+            return [Redactor._make_deep_copy(v) for v in obj]
+        return copy.deepcopy(obj)
+
     @staticmethod
     @enforce_types
     def _redact_sensitive_data(data : RedactableTypes , prefix : str, isTest : bool = False) -> RedactableTypes :
@@ -294,21 +349,31 @@ class Redactor:
         # if data is the string representation of a list or dict, then we should convert it back to allow
         # us to parse and then redact information.
         # Note, this is not just used for logging, so ignore logger.level
-        
+
         if _scrub_sensitive_data :
+            if is_dataclass(data) and not isinstance(data, type):
+                data = asdict(data)
+             
             if isinstance(data, str):
                 data = Redactor.parse_string(data)
             elif isinstance(data, bytes) :
                 data = Redactor.parse_bytes(data)
             else :
-                data = copy.deepcopy(data)  # we need to make sure we do not change the original dict, list, etc
+                # we need to make sure we do not change the original dict, list, etc -
+                # this also expands any nested dataclasses into plain dicts.
+                data = Redactor._make_deep_copy(data)
 
             if isinstance(data, str):
                 return Redactor._redact_simple_string(data)
 
             if not isinstance(data, (dict, list, HTTPMessage)):
                 CustomLogger.logger.warning(f"{prefix} : Starting redact_sensitive_data on data of Type  = {type(data).__name__}")
-                if isTest :
+
+                raise_error = isTest or GuiMode.IsAvailable 
+                if not raise_error :
+                    from ..config import developer_mode
+                    raise_error = developer_mode() 
+                if raise_error :
                     raise TypeError(f"{prefix} :  redact_sensitive_data is not support with data of type = {type(data).__name__}") 
             
             try:
@@ -321,7 +386,6 @@ class Redactor:
                 else :
                     # print("summary not found in data")
                     pass
-
 
                 # The values for these keys are removed and replaced by asteriks with the same length
 
@@ -349,7 +413,7 @@ class Redactor:
                    key_map[card_id] = Redactor._mask_every_second_character(card_id)                  
 
                 data = Redactor._rename_nested_keys(data, key_map)
-                           
+
             except Exception as e:
                 CustomLogger.logger.error("%s: Error redacting data : %s" , prefix, str(e))                
         else:
@@ -377,7 +441,13 @@ class Redactor:
     @staticmethod
     @enforce_types
     def _redact_and_log_headers(headers : RedactableHeaders , prefix : str) -> None :
-        clone = Redactor._redact_sensitive_data(headers, prefix)        
+        clone = Redactor._redact_sensitive_data(headers, prefix)
+        # _redact_sensitive_data's declared return type (RedactableTypes) is wider
+        # than what it can actually produce from a Mapping/HTTPMessage input, but
+        # mypy can't narrow that from the call site alone - so narrow explicitly.
+        if not isinstance(clone, (dict, HTTPMessage)):
+            CustomLogger.logger.warning(f"{prefix}: Unexpected type after redacting headers: {type(clone)}")
+            return
         details = "\n".join(f"{k}: {v}" for k, v in clone.items())
         CustomLogger.logger.debug(f"{prefix}: \n{details}\n")
 

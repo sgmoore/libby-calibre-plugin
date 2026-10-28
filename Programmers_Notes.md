@@ -11,3 +11,18 @@ What this means is that if you make changes to read some of the information retu
 
 There is code relating to tags, but it does not appear to be used.
 Unfortunately tag is used in calibre, when searching for tag does not distinguish between libby and calibre tags
+
+# Inconsistencies
+When you retrieve a list of tagged books, it returns informatiob including the following
+    titleId     : int
+
+    websiteId	: int   #
+
+
+    cardId	    : str
+
+    createTime	: int  # epoch milliseconds, as returned by the API
+    titleFormat	: str
+
+    sortTitle	: str
+    sortAuthor	: str

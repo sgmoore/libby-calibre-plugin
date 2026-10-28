@@ -82,6 +82,8 @@ class PreferenceKeys:
     CONFIRM_RETURNS = "confirm_returns"
     CONFIRM_CANCELLATIONS = "confirm_cancels"
     CONFIRM_READ_WITH_KINDLE = "confirm_read_with_kindle"
+    CONFIRM_REMOVE_FROM_TAG = "confirm_remove_from_tag"
+    CONFIRM_DELETE_TAG = "confirm_delete_tag"
     OVERDRIVELINK_INTEGRATION = "enable_overdrivelink_integration"
     MARK_UPDATED_BOOKS = "mark_updated_books"
     MAGAZINE_SUBSCRIPTIONS = "magazine_subscriptions"
@@ -103,6 +105,7 @@ class PreferenceKeys:
     BORROW_ACTION_EBOOKS = "borrow_action_ebooks"
     BORROW_ACTION_OTHERS = "borrow_action_others"
     PREFER_OVERDRIVE_WEBSITES = "prefer_overdrive_websites"
+    ENABLE_LIBBY_TAGS = "enable_libby_tags"
 
 
 class BorrowActions(IntEnum):
@@ -153,6 +156,7 @@ class PreferenceTexts:
     DOWNLOADS_FOLDER = _("Downloads folder")
     DOWNLOADS_FOLDER_PLACEHOLDER = _("Example: ~/Downloads")
 
+    ENABLE_LIBBY_TAGS = _("Enable Libby Tags and Wishlists")
 
 PREFS = JSONConfig(f"{PLUGINS_FOLDER_NAME}/{PLUGIN_NAME}")
 
@@ -170,6 +174,8 @@ PREFS.defaults[PreferenceKeys.TAG_MAGAZINES] = ""
 PREFS.defaults[confirm_config_name(PreferenceKeys.CONFIRM_RETURNS)] = True
 PREFS.defaults[confirm_config_name(PreferenceKeys.CONFIRM_CANCELLATIONS)] = True
 PREFS.defaults[confirm_config_name(PreferenceKeys.CONFIRM_READ_WITH_KINDLE)] = True
+PREFS.defaults[confirm_config_name(PreferenceKeys.CONFIRM_REMOVE_FROM_TAG)] = True
+PREFS.defaults[confirm_config_name(PreferenceKeys.CONFIRM_DELETE_TAG)] = True,
 PREFS.defaults[PreferenceKeys.OVERDRIVELINK_INTEGRATION] = True
 PREFS.defaults[PreferenceKeys.MARK_UPDATED_BOOKS] = True
 PREFS.defaults[PreferenceKeys.ALWAYS_DOWNLOAD_AS_NEW] = False
@@ -193,7 +199,7 @@ PREFS.defaults[PreferenceKeys.DOWNLOADS_FOLDER] = "~/Downloads"
 PREFS.defaults[PreferenceKeys.BORROW_ACTION_EBOOKS] = BorrowActions.BORROW
 PREFS.defaults[PreferenceKeys.BORROW_ACTION_OTHERS] = BorrowActions.BORROW
 PREFS.defaults[PreferenceKeys.PREFER_OVERDRIVE_WEBSITES] = False
-
+PREFS.defaults[PreferenceKeys.ENABLE_LIBBY_TAGS] = False
 
 class ConfigWidget(QWidget):
     def __init__(self, plugin_action):
@@ -697,6 +703,31 @@ class ConfigWidget(QWidget):
         search_libraries_layout.addWidget(self.search_libraries_txt)
         search_layout.addRow(search_libraries_layout)
 
+         # ------------------------------------ Libby Tags ------------------------------------
+
+        libby_tags_layout = QFormLayout()
+        libby_tags_layout.setFieldGrowthPolicy(QFormLayout.ExpandingFieldsGrow)
+        libby_tags_widget = QWidget()
+        libby_tags_widget.setLayout(libby_tags_layout)
+        self.tabs.addTab(libby_tags_widget, _("Libby Tags"))
+
+
+        
+        tagsWarning = _c("Warning : This is an alpha feature - Please use with care.") 
+        self.tags_info_lbl = QLabel(tagsWarning)
+        self.tags_info_lbl.setWordWrap(True)
+        self.tags_info_lbl.setMinimumHeight(self.tags_info_lbl.fontMetrics().lineSpacing() * 5)
+        libby_tags_layout.addRow(self.tags_info_lbl)
+
+        # Enable Libby Tags
+        self.enable_libby_tags_checkbox = QCheckBox(PreferenceTexts.ENABLE_LIBBY_TAGS, self)
+        self.enable_libby_tags_checkbox.setToolTip(_("Enable Libby Tags and Wishlists"))
+        self.enable_libby_tags_checkbox.setChecked(PREFS[PreferenceKeys.ENABLE_LIBBY_TAGS])
+        libby_tags_layout.addRow(self.enable_libby_tags_checkbox)
+
+
+
+
         # ------------------------------------ GENERAL / NETWORK TAB ------------------------------------
         # ------------------------------------ General ------------------------------------
         general_network_layout = QVBoxLayout()
@@ -1069,6 +1100,8 @@ class ConfigWidget(QWidget):
         PREFS[PreferenceKeys.BORROW_ACTION_EBOOKS] = self.cbBorrowActionEbooks.currentData()
         PREFS[PreferenceKeys.BORROW_ACTION_OTHERS] = self.cbBorrowActionOthers.currentData()
 
+        PREFS[PreferenceKeys.ENABLE_LIBBY_TAGS] = self.enable_libby_tags_checkbox.isChecked()
+
         if self.custom_column_creator and (
             self.custom_column_creator.gui.must_restart_before_config
             or self.custom_column_creator.must_restart()
@@ -1085,3 +1118,7 @@ class ConfigWidget(QWidget):
             self.plugin_action.apply_settings()
         except Exception as err:
             CustomLogger.logger.warning("Error applying settings: %s", err)
+
+
+def developer_mode() -> bool :
+  return PREFS and PREFS.get("developer_mode", False) 

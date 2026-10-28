@@ -10,15 +10,17 @@
 # Now being maintained at https://github.com/sgmoore/libby-calibre-plugin
 #
 import json
+import time
 from collections import OrderedDict
 from functools import cmp_to_key, partial
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 from calibre import prepare_string_for_xml
 from calibre.constants import DEBUG
 from calibre.ebooks.metadata.sources.identify import urls_from_identifiers
 from calibre.gui2 import Dispatcher, error_dialog, info_dialog, open_url, rating_font
 from calibre.gui2.threaded_jobs import ThreadedJob
+from calibre.gui2.widgets import BusyCursor
 from calibre.gui2.widgets2 import CenteredToolButton  # available from calibre 5.33.0
 from calibre.utils.config import tweaks
 from calibre.utils.date import dt_as_local, format_date
@@ -36,6 +38,7 @@ from qt.core import (
     QLabel,
     QLayout,
     # QMenu,
+    QMessageBox,
     QPalette,
     QPixmap,
     QPixmapCache,
@@ -72,17 +75,18 @@ from ..models import (
 from ..overdrive import OverDriveClient
 from ..overdrive.errors import ClientConnectionError as OverDriveConnectionError
 from ..utils import (
-    OD_IDENTIFIER,
+    OD_IDENTIFIER, # type: ignore
     PluginImages,
     SimpleCache,
     generate_od_identifier,
     rating_to_stars,
     svg_to_pixmap,    
 )
-from ..workers import OverDriveMediaWorker, SyncDataWorker
+from ..workers import OverDriveMediaWorker, SyncDataWorker, TagsWorker
 from ..tools.CustomLogger import CustomLogger
 from ..tools.decorators import enforce_types
 from ..tools.error import Error
+from ..data.tags_classes import LibbyTag, LibbyTagging
 
 from typing import TYPE_CHECKING
 
@@ -250,6 +254,36 @@ class BaseDialogMixin(QDialog):
             lambda: self.view_in_overdrive_action_triggered(indices, libby_model)
         )
 
+    def _resolve_title_library(
+        self, data, model: LibbyModel, card: Optional[Dict]
+    ) -> Tuple[Optional[Dict], Optional[Dict], str]:
+        """
+        Works out where a selected row's title lives, as (card, library, title_id).
+
+        Most views hold the API's dicts, which always have a cardId. The Tags tab holds LibbyTagging objects which have less details, and where
+        the cardId may be missing. In that case those fall back to the tagging's websiteId, so card is None and only library is set.
+        Returns (None, None, title_id) if neither can be found.
+        """
+        if not isinstance(data, LibbyTagging):
+            return card or model.get_card(data["cardId"]), None, data["id"]
+
+        title_id = str(data.titleId)
+        if card:
+            return card, None, title_id
+        if data.cardId:
+            try:
+                return model.get_card(data.cardId), None, title_id
+            except ValueError:
+                pass  # card no longer on this account, so try the websiteId instead
+        try:
+            return None, model.get_library(data.websiteId), title_id
+        except ValueError:
+            self.status_bar.showMessage(
+                _("Unable to find the library for {title}").format(title=data.sortTitle),
+                5000,
+            )
+            return None, None, title_id
+
     def view_in_libby_action_triggered(
         self, indices, model: LibbyModel, card: Optional[Dict] = None
     ):
@@ -262,9 +296,16 @@ class BaseDialogMixin(QDialog):
         :return:
         """
         for index in indices:
-            data = index.data(Qt.UserRole)
-            library_key = (card or model.get_card(data["cardId"]))["advantageKey"]
-            open_url(LibbyClient.libby_title_permalink(library_key, data["id"]))
+            card_, library, title_id = self._resolve_title_library(
+                index.data(Qt.UserRole), model, card
+            )
+            if card_:
+                library_key = card_["advantageKey"]
+            elif library:
+                library_key = library["preferredKey"]
+            else:
+                continue
+            open_url(LibbyClient.libby_title_permalink(library_key, title_id))
 
     def view_in_overdrive_action_triggered(
         self, indices, model: LibbyModel, card: Optional[Dict] = None
@@ -278,26 +319,104 @@ class BaseDialogMixin(QDialog):
         :return:
         """
         for index in indices:
-            data = index.data(Qt.UserRole)
-            card_ = card or model.get_card(data["cardId"]) or {}
-            if not card_:
-                continue
-            library = model.get_library(model.get_website_id(card_)) or {}
+            card_, library, title_id = self._resolve_title_library(
+                index.data(Qt.UserRole), model, card
+            )
+            if card_:
+                library = model.get_library(model.get_website_id(card_))
             if not library:
                 continue
 
             open_url(
                 OverDriveClient.library_title_permalink(
-                    library["preferredKey"], data["id"]
+                    library["preferredKey"], title_id
                 )
             )
+
+    def tag_action_triggered(
+        self, indices, model: LibbyModel, tag: LibbyTag , card_id : str, website_id : str
+    ):
+        if not self.client :
+            CustomLogger.log_simple_string('Tag action triggered but no client')
+            return
+        CustomLogger.log_simple_string(f'Tag action triggered tag {tag.name} Card = {card_id} website= {website_id}')
+        for index in indices:
+            data = index.data(Qt.UserRole)
+
+            tagging : LibbyTagging = LibbyTagging(
+                titleId = int(data["id"]),
+                websiteId = int(website_id),
+                cardId = card_id, 
+                createTime = int(time.time() * 1000),
+                titleFormat = "", 
+                sortAuthor  = data.get("firstCreatorSortName", "") ,
+                sortTitle  = data.get("sortTitle" , "")
+            )
+
+
+            CustomLogger.log_simple_string(f'Tag action triggered {tagging.titleId} tag {tag.name} Card = {card_id} website= {website_id}')
+            CustomLogger.log_and_format(data)
+
+            res = self.client.add_title_tag_by_id(tag.uuid , tag.name, str(tagging.titleId), website_id, card_id)
+
+            if res :
+                result_str = res.get("result" , "") 
+                CustomLogger.log_and_format(f"Tagging result = {result_str}")
+
+                if result_str == "created" :
+                    tag.add_tagging(tagging)
+                    # If the Tags tab is currently showing this same tag, refresh it .
+                    if hasattr(self, "get_selected_tag") and self.get_selected_tag() is tag :
+                        self.refresh_tagged_books_view()
+                    TagsWorker.update_cache()
+
+                elif result_str == "updated" :
+                    QMessageBox.information (self, _('Add book to Tag') , _('Book is already tagged') )       
+                else : 
+                    QMessageBox.warning(self, _('Add book to Tag'),  _('Unexpected Result') + f" {result_str}\r\n\r\n" + str(res) )
+
+            
 
     def add_view_book_details_menu_action(self, menu, media):
         preview_action = menu.addAction(_c("Book details"))
         preview_action.setIcon(self.resources[PluginImages.Information])
         preview_action.triggered.connect(lambda: self.show_book_details(media))
 
+    def _media_for(self, data) -> Optional[Dict]:
+        """
+        Returns the OverDrive media dict for a selected row.
+
+        Most views already hold media dicts, so they're returned unchanged. The Tags
+        tab holds LibbyTagging objects, which only carry a few of the details, so the
+        full media is fetched (from the media cache where possible).
+        Returns None (after showing a status message) if it can't be fetched.
+        """
+        if not isinstance(data, LibbyTagging):
+            return data
+
+        title_id = str(data.titleId)
+        media = self.media_cache.get(title_id)
+        if media:
+            return media
+        try:
+            if not self.overdrive_client:
+                raise ValueError("OverDrive client is not set")
+            with BusyCursor():
+                media = self.overdrive_client.media(title_id)
+        except Exception as err:
+            CustomLogger.logger.warning("Error fetching media %s: %s", title_id, err)
+            self.status_bar.showMessage(
+                _("Unable to get details for {title}").format(title=data.sortTitle),
+                5000,
+            )
+            return None
+        self.media_cache.put(title_id, media)
+        return media
+
     def show_book_details(self, media):
+        media = self._media_for(media)
+        if not media:
+            return
         preview_dialog = BookPreviewDialog(
             self, self.gui, self.resources, self.overdrive_client, media
         )
@@ -375,7 +494,9 @@ class BaseDialogMixin(QDialog):
 
     def copy_share_link(self, media):
         clipboard = QApplication.clipboard()
-        link = LibbyClient.libby_title_share_link(media["id"])
+        # Only the title id is needed, so a LibbyTagging (Tags tab) doesn't need its full media fetched
+        title_id = str(media.titleId) if isinstance(media, LibbyTagging) else media["id"]
+        link = LibbyClient.libby_title_share_link(title_id)
         clipboard.setText(link)
         self.status_bar.showMessage(_("Copied {link}").format(link=link), 3000)
 
@@ -413,10 +534,13 @@ class BaseDialogMixin(QDialog):
         return search_conditions
 
     def find_library_matches(self, media):
+        media = self._media_for(media)
+        if not media:
+            return
         search_conditions = self.generate_search_conditions(media)
         self.gui.search.set_search_string(" or ".join(search_conditions))
 
-    def sync(self):
+    def sync(self , refresh:bool = True):
         if not self.client:
             self.status_bar.showMessage(_("Libby is not configured yet."))
             return
@@ -424,13 +548,13 @@ class BaseDialogMixin(QDialog):
             self.status_bar.showMessage(_("Synchronizing..."))
             self.loading_overlay(_("Synchronizing..."))
             self.sync_starting.emit()
-            self._sync_thread = self._get_sync_thread()
+            self._sync_thread = self._get_sync_thread(refresh)
             self._sync_thread.start()
 
-    def _get_sync_thread(self):
+    def _get_sync_thread(self, refresh:bool):
         thread = QThread()
         worker = SyncDataWorker()
-        worker.setup(self.libraries_cache, self.media_cache)
+        worker.setup(self.libraries_cache, self.media_cache, refresh)
         worker.moveToThread(thread)
         thread.worker = worker
         thread.started.connect(worker.run)
@@ -442,6 +566,7 @@ class BaseDialogMixin(QDialog):
                 and PREFS[PreferenceKeys.LIBBY_TOKEN] != new_identity_token
             ):
                 # identity token has changed
+                CustomLogger.log_simple_string("Updating Identity token.")
                 PREFS[PreferenceKeys.LIBBY_TOKEN] = new_identity_token
                 if self.client:
                     self.client.identity_token = new_identity_token
@@ -522,22 +647,33 @@ class BaseDialogMixin(QDialog):
             return 
         
         downloadable = LibbyClient.is_downloadable_ebook_loan(media)
-        audioBook    = LibbyClient.is_downloadable_audiobook_loan(media)
+        # Only mp3 audiobooks are downloadable, but the Libby ones can be played in the browser, so go by the type
+        audioBook    = (
+            LibbyClient.is_downloadable_audiobook_loan(media)
+            or OverDriveClient.extract_type(media) == LibbyMediaTypes.Audiobook
+        )
         has_dl_attr  = hasattr(self, "download_loan")
+
+        self.update_borrow_btn_text2(downloadable, audioBook, has_dl_attr, borrow_btn)
+
+    @enforce_types
+    def update_borrow_btn_text2(self, downloadable : bool, audioBook : bool , has_download_attribute , borrow_btn)  -> None:
 
         borrow_action = PREFS[PreferenceKeys.BORROW_ACTION_EBOOKS] if downloadable else PREFS[PreferenceKeys.BORROW_ACTION_OTHERS]
 
         text = _("Borrow")
         tooltip =  _("Borrow selected title")
-        if has_dl_attr and borrow_action == BorrowActions.BORROW_AND_DOWNLOAD :
+        if has_download_attribute and borrow_action == BorrowActions.BORROW_AND_DOWNLOAD :
             text = _("Borrow and Download")
             tooltip = _("Borrow and download selected title")
-        if has_dl_attr and borrow_action == BorrowActions.BORROW_AND_OPEN :
+        if has_download_attribute and borrow_action == BorrowActions.BORROW_AND_OPEN :
             text = _("Borrow and Open")
             tooltip = _("Borrow and Play in browser") if audioBook else _("Borrow and Read in browser")
 
         borrow_btn.setText(text)
         borrow_btn.setToolTip(tooltip)
+        
+
 
     def display_debug(self, text, data):
         """

@@ -27,6 +27,7 @@ from .common import pageable
 from .errors import ClientConnectionError
 
 from ..tools.CustomLogger import CustomLogger
+from ..tools.api_timing import time_api_call
 
 USER_AGENT = (
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 11_1) AppleWebKit/605.1.15 (KHTML, like Gecko) "  # noqa
@@ -172,6 +173,22 @@ class OverDriveClient(object):
         return decoded_res
 
     def send_request(
+        self,
+        endpoint: str,
+        query: Optional[Dict] = None,
+        params: Union[Dict, str, None] = None,
+        method: Optional[str] = None,
+        headers: Optional[Dict] = None,
+        is_form: bool = True,
+        decode_response: bool = True,
+    ):
+        """
+        Calls the OverDrive Thunder api, timing the call. See _send_request for details.
+        """
+        with time_api_call("OverDrive", endpoint, method or ("GET" if params is None else "POST")):
+            return self._send_request(endpoint, query, params, method, headers, is_form, decode_response)
+
+    def _send_request(
         self,
         endpoint: str,
         query: Optional[Dict] = None,

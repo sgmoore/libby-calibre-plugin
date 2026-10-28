@@ -32,6 +32,7 @@ from .utils import StringEnum
 
 
 from ..tools.CustomLogger import CustomLogger
+from ..tools.api_timing import time_api_call
 class LibbyTagTypes(StringEnum):
     """
     Document tag behavior "types". Not currently used.
@@ -568,13 +569,16 @@ class LibbyClient(object):
         See _send_request for parameter and return documentation.
         """
 
-        try:
-            return self._send_request(*args, **kwargs)
-        except ClientForbiddenError as auth_error:
-            CustomLogger.logger.warning("Encountered auth error %s, getting updated chip...", auth_error)
-            self.get_chip(update_internal_token=True, authenticated=True)
-            CustomLogger.logger.warning("Re-sending request with updated chip...")
-            return self._send_request(*args, **kwargs)
+        endpoint = args[0] if args else kwargs.get("endpoint", "")
+        method = kwargs.get("method") or ("GET" if kwargs.get("params") is None else "POST")
+        with time_api_call("Libby", endpoint, method):
+            try:
+                return self._send_request(*args, **kwargs)
+            except ClientForbiddenError as auth_error:
+                CustomLogger.logger.warning("Encountered auth error %s, getting updated chip...", auth_error)
+                self.get_chip(update_internal_token=True, authenticated=True)
+                CustomLogger.logger.warning("Re-sending request with updated chip...")
+                return self._send_request(*args, **kwargs)
 
 
     def get_chip(
@@ -1056,13 +1060,17 @@ class LibbyClient(object):
         )
         return res
 
-    def tags(self) -> Dict:
+    def raw_libby_tags(self, force: bool = True) -> Dict:
         """
         Get user tags.
 
+        :param force: libbyapp.com first asks for "tolerate=204", which may return tags from a server side cache
+                      that is yet to include recent borrows. When you click 'Synchronize shelf' it asks for
+                      "coordinate=force" instead, which brings the tags (eg Borrowed) up to date.
         :return:
         """
-        res: Dict = self.send_request(urljoin(self.tags_api_base, "tags"))
+        query = {"coordinate": "force"} if force else {"tolerate": "204"}
+        res: Dict = self.send_request(urljoin(self.tags_api_base, "tags") , query=query)
         return res
 
     def get_tag_base_url(self, tag_id: str, tag_name: str) -> str:
@@ -1136,6 +1144,7 @@ class LibbyClient(object):
         description: str,
         tag_behaviour: str = "",
         tag_type: str = "",
+        tag_things : str = ""
     ) -> Dict:
         """
         Create a new tag.
@@ -1144,6 +1153,7 @@ class LibbyClient(object):
         :param description:
         :param tag_behaviour:
         :param tag_type:
+        :param tag_things:
         :return:
         """
         tag_id = str(uuid.uuid4())
@@ -1153,6 +1163,8 @@ class LibbyClient(object):
             behaviors[tag_behaviour] = {}
             if tag_type:
                 behaviors[tag_behaviour]["type"] = tag_type
+            if tag_things:
+                behaviors[tag_behaviour]["things"] = tag_things
         tag = {
             "name": tag_name,
             "description": description,

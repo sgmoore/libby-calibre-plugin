@@ -4,6 +4,8 @@
 import re
 import sys
 from typing import Tuple, Union, Dict, List, Any
+from typing_extensions import Protocol , runtime_checkable
+
 from http.client import HTTPMessage
 
 from qt.core import QColor, QHeaderView, QPainter, QSlider, QToolButton, Qt
@@ -12,7 +14,6 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from calibre.utils.localization import _ , ngettext
 
-    
 
 try:
     from calibre.utils.localization import _ as _c
@@ -96,15 +97,21 @@ def hex_to_rgb(hexcolor: str) -> Tuple:
 
 # type definitions
 
+@runtime_checkable
+class DataclassInstance(Protocol):
+    __dataclass_fields__: dict
+
+
 if sys.version_info >= (3, 10):
     DictList = Dict | List
-    RedactableTypes = str | bytes | Dict | List | HTTPMessage
+    RedactableTypes = str | bytes | Dict | List | HTTPMessage | DataclassInstance
     RedactableHeaders = Dict | HTTPMessage
-    StrOrAny = Any | str 
+    StrOrAny = Any | str
 else:
     DictList = Union[Dict, List]
-    RedactableTypes = Union[str , bytes, Dict , List , HTTPMessage]
+    RedactableTypes = Union[str , bytes, Dict , List , HTTPMessage, DataclassInstance]
     RedactableHeaders = Union[Dict, HTTPMessage]
     StrOrAny =  Union[Any , str ]
+
 
 

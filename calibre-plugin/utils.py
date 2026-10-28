@@ -99,7 +99,7 @@ class SimpleCache:
                 if isinstance(item[k], bytes):  # exclude bytes
                     del item[k]
         with self.persist_to_path.open("wt", encoding="utf-8") as fp:
-            json.dump(self.cache, fp)
+            json.dump(self.cache, fp, indent=4)
             CustomLogger.logger.debug(
                 "Saved %d items to file cache at %s",
                 len(self.cache),
@@ -260,7 +260,6 @@ def svg_to_qicon(data: bytes, color: Optional[QColor] = None, size=(64, 64)):
     :return:
     """
     return QIcon(svg_to_pixmap(data, color, size))
-
 
 class PluginColors(str, Enum):
     Red = "#FF0F00" if is_dark_theme() else "#E70E00"

@@ -357,7 +357,7 @@ class LoansDialogMixin(BaseDialogMixin):
             # find calibre matches
             self.add_find_library_match_menu_action(menu, selected_loan)
             # search for title
-            self.add_search_for_title_menu_action(menu, selected_loan)
+            self.add_search_for_title_menu_action(menu, selected_loan, search_for_author=True)
 
         return_action = menu.addAction(
             ngettext("Return {n} loan", "Return {n} loans", len(indices)).format(

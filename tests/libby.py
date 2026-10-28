@@ -389,7 +389,7 @@ class LibbyClientTests(BaseTests):
         if not self.client.identity_token:
             self.skipTest("Client not authorised")
 
-        res = self.client.tags()
+        res = self.client.raw_libby_tags()
         for k in ("tags", "totalTags", "totalTaggings"):
             with self.subTest("response", k=k):
                 self.assertIn(k, res, msg=f'"{k}" not found')
@@ -410,7 +410,7 @@ class LibbyClientTests(BaseTests):
         if not self.client.identity_token:
             self.skipTest("Client not authorised")
 
-        res = self.client.tags()
+        res = self.client.raw_libby_tags()
         per_page = 12
         for tag in res.get("tags"):
             if tag.get("totalTaggings", 0) <= per_page:
@@ -465,7 +465,7 @@ class LibbyClientTests(BaseTests):
         if not self.client.identity_token:
             self.skipTest("Client not authorised")
 
-        res = self.client.tags()
+        res = self.client.raw_libby_tags()
         for tag in res.get("tags"):
             # test sort by newest
             res = self.client.tag_paged(
@@ -555,7 +555,7 @@ class LibbyClientTests(BaseTests):
         if not self.client.identity_token:
             self.skipTest("Client not authorised")
 
-        tags = self.client.tags().get("tags", [])
+        tags = self.client.raw_libby_tags().get("tags", [])
         tag = next(
             iter([t for t in tags if t["name"] == "test" and not t["behaviors"]]), {}
         )
@@ -596,7 +596,7 @@ class LibbyClientTests(BaseTests):
         if not self.client.identity_token:
             self.skipTest("Client not authorised")
 
-        tags = self.client.tags().get("tags", [])
+        tags = self.client.raw_libby_tags().get("tags", [])
         tag = next(
             iter([t for t in tags if t["name"] == "test" and not t["behaviors"]]), {}
         )

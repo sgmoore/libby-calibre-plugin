@@ -93,8 +93,7 @@ class Search_results(RunnableTests):
     # and return the filename and the json data
     def get_all_search_results_iterator(self, folder):
         for filename in os.listdir(folder) :
-            if filename.lower().endswith('.json') :
-
+            if filename.lower().endswith('.json') and not filename.endswith("tags_example.json") :
                 filename = os.path.join(folder ,filename)
                 with open(filename, 'r') as file:
                     data = json.load(file)         
@@ -142,6 +141,7 @@ class Search_results(RunnableTests):
         iterator = self.get_all_search_results_iterator(folder_path)
 
         for filename, data in iterator:
+     
             self.filename = filename 
             self.check_details(data)
 

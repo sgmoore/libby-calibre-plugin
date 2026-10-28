@@ -12,6 +12,7 @@
 from collections import namedtuple
 from functools import cmp_to_key
 from typing import ClassVar, Dict, List, Optional
+from datetime import datetime
 
 from calibre.constants import DEBUG as CALIBRE_DEBUG
 from calibre.gui2 import elided_text
@@ -33,11 +34,11 @@ from .config import MAX_SEARCH_LIBRARIES, PREFS, PreferenceKeys
 from .libby import LibbyClient
 from .libby.client import LibbyFormats, LibbyMediaTypes
 from .overdrive import OverDriveClient
+from .data.tags_classes import LibbyTag, LibbyTagging, LibbyTagsClass
 from .utils import PluginColors, PluginImages, obfuscate_date, obfuscate_name
 from re import sub, IGNORECASE
-from .tools.CustomLogger import CustomLogger
+from .tools.CustomLogger import CustomLogger, Redactor
 from .tools.decorators import enforce_types
-from .tools.guiMode import GuiMode
 
 
 from typing import TYPE_CHECKING
@@ -146,7 +147,7 @@ def get_waitdays_integer(title:str , key:str , dict:Dict) -> int:
     isAvailable      = dict.get("isAvailable", False)
     isOwned          = dict.get("isOwned", None)
     available_copies = dict.get("AvailableCopies", 0)
-    holds_count      = dict.get("holdsCount",0)
+#   holds_count      = dict.get("holdsCount",0)
     owned_copies     = dict.get("ownedCopies", 0) 
     wait_days        = dict.get("estimatedWaitDays", 0) 
     lucky_day_copies = dict.get("luckyDayAvailableCopies", 0)
@@ -181,8 +182,9 @@ def get_waitdays_integer(title:str , key:str , dict:Dict) -> int:
             dbg = dbg  + " >>> Warning Check Not Available but wait days <= 0 "    
             CustomLogger.log_and_format(dict , "Warning Check Not Available but wait days <= 0 ")
 
-        if GuiMode.IsAvailable :
-            CustomLogger.log_simple_string(f"{dbg}{key} {title:<30} : Available= {isAvailable!s:<5} {availabilityType} {available_copies:>3} available Owned= {isOwned!s:<5} {owned_copies:>2} owned {holds_count:>3} held & wait time ≈ {wait_days:3} days : lucky_day_copies = {lucky_day_copies:>2}"  )
+        # from .tools.guiMode import GuiMode
+        # if GuiMode.IsAvailable :
+        #    CustomLogger.log_simple_string(f"{dbg}{key} {title:<30} : Available= {isAvailable!s:<5} {availabilityType} {available_copies:>3} available Owned= {isOwned!s:<5} {owned_copies:>2} owned {holds_count:>3} held & wait time ≈ {wait_days:3} days : lucky_day_copies = {lucky_day_copies:>2}"  )
 
 
     if (available_copies > 0 or isAvailable or availabilityType == "always" or lucky_day_copies > 0)  :
@@ -192,6 +194,22 @@ def get_waitdays_integer(title:str , key:str , dict:Dict) -> int:
         return wait_days  
 
     return NEVER_AVAILABLE
+
+def get_tag_names_for_display(title_id, holds: List[Dict], loans: List[Dict], exclude_tag_uuid: Optional[str] = None) -> str:
+    """
+    Comma separated names of the tags a book has. The holds are treated as if they were a tag called "On Hold"
+    and the loans as if they were a tag called "On Loan".
+    """
+    names = LibbyTagsClass.get_tag_names_for_title(title_id, exclude_tag_uuid)
+    extra = []
+    if any(str(hold.get("id")) == str(title_id) for hold in holds):
+        extra.append(_("On Hold"))
+    if any(str(loan.get("id")) == str(title_id) for loan in loans):
+        extra.append(_("On Loan"))
+    if extra:
+        names = sorted([*names, *extra], key=str.casefold)
+    return ", ".join(names)
+
 
 @enforce_types
 def get_waitdays_description(media:Dict, for_sorting=False) -> str:
@@ -300,6 +318,8 @@ class LibbyModel(QAbstractTableModel):
         self._cards = []
         self._libraries = []
         self._rows = []
+        # self._currentTag = None
+        # self._currentTagEntries = [] 
 
     def headerData(self, section, orientation, role):
         if role != Qt.DisplayRole:
@@ -349,7 +369,13 @@ class LibbyModel(QAbstractTableModel):
             None,
         )
         if not card:
-            raise ValueError("Card is unknown: id=%s" % card_id)
+            # _redact_sensitive_data's declared return type is wider than what a
+            # str input can actually produce, so narrow explicitly rather than
+            # risk "%s" on bytes rendering as "b'...'".
+            redacted_id = Redactor._redact_sensitive_data(str(card_id), "")
+            if not isinstance(redacted_id, str):
+                redacted_id = str(redacted_id)
+            raise ValueError(f"Card is unknown: id={redacted_id}")
         return card
 
     def get_website_id(self, card) -> int:
@@ -360,12 +386,43 @@ class LibbyModel(QAbstractTableModel):
             )
         return int(card.get("library", {}).get("websiteId", "0"))
 
+    @enforce_types
+    def get_library_for_tagged_book(self, tagged_book : LibbyTagging) -> str:
+        # Use the cardId if available to determine the library, otherwise use the websiteId
+
+        if tagged_book and tagged_book.cardId :
+            card = self.get_card(tagged_book.cardId) 
+            if card and card["advantageKey"] :               
+                return card["advantageKey"]                    
+            
+        if tagged_book and tagged_book.websiteId :
+            lib = self.get_library(tagged_book.websiteId)
+            if lib and lib["preferredKey"] :
+                return lib["preferredKey"]                            
+                        
+        return "" 
+
+    @enforce_types
+    def get_card_for_library(self, website_id : int) -> Optional[Dict] :
+        return next( iter([c for c in self._cards if self.get_website_id(c) == website_id]), None, )
+
+
+    @enforce_types
     def get_library(self, website_id: int) -> Dict:
+        if not isinstance(website_id, int):
+            CustomLogger.print_stack_trace(f"Warning Website Id is passed as a {type(website_id)} {website_id}" )
+            website_id = int(website_id)            
+
         library = next(
             iter([lib for lib in self._libraries if lib["websiteId"] == website_id]),
             None,
         )
         if not library:
+            
+            all_ids = [lib["websiteId"] for lib in self._libraries]
+            CustomLogger.log_and_format(all_ids, "Library not found. Available IDs are:")
+            CustomLogger.log_and_format(self._libraries, f"can not find library {website_id} {type(website_id)}")
+            CustomLogger.print_stack_trace( f"can not find library {website_id} {type(website_id)}")
             raise ValueError("Library is unknown: websiteId=%s" % website_id)
         return library
 
@@ -378,8 +435,7 @@ class LibbyModel(QAbstractTableModel):
         return [
             m for m in medias if not (m["id"] == title_id and m["cardId"] == card_id)
         ]
-
-
+   
 class LibbySortFilterModel(QSortFilterProxyModel):
     filter_text_set = pyqtSignal()
 
@@ -711,10 +767,13 @@ class LibbyHoldsModel(LibbyModel):
 
     def sync(self, synced_state: Optional[Dict] = None):
         super().sync(synced_state)
+
         if not synced_state:
             synced_state = {}
         self._rows = synced_state.get("holds", [])
+        CustomLogger.log_and_format(self._rows, "Holds")
         self.sort_rows()
+
 
     def add_hold(self, hold: Dict):
         self._rows.append(hold)
@@ -1122,9 +1181,27 @@ class LibbySearchModel(LibbyModel):
     def __init__(self, parent, synced_state=None, db=None):
         super().__init__(parent, synced_state, db)
         self._search_results: List[Dict] = []
+        # An extra Tags column, after those in column_headers, if tags are enabled
+        self._show_tags_column = bool(PREFS[PreferenceKeys.ENABLE_LIBBY_TAGS])
         self.sync(synced_state)
         self._holds = []
         self._loans = []
+
+    def columnCount(self, parent=None):
+        return super().columnCount(parent) + (1 if self._show_tags_column else 0)
+
+    def headerData(self, section, orientation, role):
+        if self._show_tags_column and orientation == Qt.Horizontal and section == len(self.column_headers):
+            return _("Tags") if role == Qt.DisplayRole else None
+        return super().headerData(section, orientation, role)
+
+    def get_tags_text(self, media: Dict) -> str:
+        return get_tag_names_for_display(media.get("id", ""), self._holds, self._loans)
+
+    def notify_tags_column_changed(self):
+        if self._show_tags_column and self.rowCount() > 0:
+            tags_col = len(self.column_headers)
+            self.dataChanged.emit(self.index(0, tags_col), self.index(self.rowCount() - 1, tags_col))
 
     def has_loan(self, title_id: str, card_id: str):
         return self.has_media(title_id, card_id, self._loans)
@@ -1185,15 +1262,19 @@ class LibbySearchModel(LibbyModel):
 
     def add_hold(self, hold: Dict):
         self._holds.append(hold)
+        self.notify_tags_column_changed()
 
     def remove_hold(self, hold: Dict):
         self._holds = self.remove_media(hold["id"], hold["cardId"], self._holds)
+        self.notify_tags_column_changed()
 
     def add_loan(self, loan: Dict):
         self._loans.append(loan)
+        self.notify_tags_column_changed()
 
     def remove_loan(self, loan: Dict):
         self._loans = self.remove_media(loan["id"], loan["cardId"], self._loans)
+        self.notify_tags_column_changed()
 
     def data(self, index, role):
         row, col = index.row(), index.column()
@@ -1225,8 +1306,10 @@ class LibbySearchModel(LibbyModel):
                 return media.get("publisher", {}).get("name")
             if col == 5:
                 return ", ".join([s["advantageKey"] for s in available_sites])
-            if col == 6: 
+            if col == 6:
                 return get_series(media, truncate=False)
+            if col == 8 and self._show_tags_column:
+                return self.get_tags_text(media)
         # DisplayRole, DisplaySortRole
         if role not in (Qt.DisplayRole, LibbyModel.DisplaySortRole):
             return None
@@ -1284,7 +1367,12 @@ class LibbySearchModel(LibbyModel):
         if col == 6:
             return get_series(media, truncate = role != LibbyModel.DisplaySortRole )
         if col == 7:
-            return get_waitdays_description(media , for_sorting= role == LibbyModel.DisplaySortRole) 
+            return get_waitdays_description(media , for_sorting= role == LibbyModel.DisplaySortRole)
+        if col == 8 and self._show_tags_column:
+            tags_text = self.get_tags_text(media)
+            if role == LibbyModel.DisplaySortRole:
+                return tags_text.casefold()
+            return truncate_for_display(tags_text, text_length=25)
 
         return None
 
@@ -1292,3 +1380,276 @@ class LibbySearchModel(LibbyModel):
 class LibbySearchSortFilterModel(LibbySortFilterModel):
     def __init__(self, parent, model=None, db=None):
         super().__init__(parent, model, db)
+
+class LibbyTaggedBooksModel(LibbyModel):
+    """
+    Underlying data model for the Tags table view
+    """
+
+    column_headers: ClassVar[List[str]] = [    
+        _c("Title"),
+        _c("Author"),
+        _("Added"),
+        _("Library"),
+        _c("Format"),
+        _("Wait days"),
+        _("Other Tags"),
+    ]
+    # filter_hide_unavailable_holds = True
+
+    def __init__(self, parent, synced_state=None, db=None):
+        super().__init__(parent, synced_state, db)
+        self.current_tag_uuid: Optional[str] = None  # the tag being displayed, which is left out of "Other Tags"
+        self._holds: List[Dict] = []  # shown as a tag called "On Hold"
+        self._loans: List[Dict] = []  # shown as a tag called "On Loan"
+        # self.filter_hide_unavailable_holds = PREFS[
+        #     PreferenceKeys.HIDE_HOLDS_UNAVAILABLE
+        # ]
+        self.sync(synced_state)
+
+    def sync(self, synced_state: Optional[Dict] = None):
+        super().sync(synced_state)
+        self._holds = (synced_state or {}).get("holds", [])
+        self._loans = (synced_state or {}).get("loans", [])
+        # Row population (which tag's taggings to show) is driven entirely by the
+        # combobox selection - see TagsDialogMixin.get_selected_tag()/tags_cbbox_change().
+        # This only needs to refresh _cards/_libraries (via super().sync above) so
+        # get_card()/get_library() lookups in data() stay current.
+
+
+    def add_hold(self, hold: Dict):
+        self._holds.append(hold)
+        self.notify_other_tags_changed()
+
+    def remove_hold(self, hold: Dict):
+        self._holds = self.remove_media(hold["id"], hold["cardId"], self._holds)
+        self.notify_other_tags_changed()
+
+    def add_loan(self, loan: Dict):
+        self._loans.append(loan)
+        self.notify_other_tags_changed()
+
+    def remove_loan(self, loan: Dict):
+        self._loans = self.remove_media(loan["id"], loan["cardId"], self._loans)
+        self.notify_other_tags_changed()
+
+    def notify_other_tags_changed(self):
+        if self.rowCount() > 0:
+            self.dataChanged.emit(self.index(0, 6), self.index(self.rowCount() - 1, 6))
+
+    def sort_rows(self):
+        self.beginResetModel()
+        # self._rows = sorted(
+        #     self._rows,
+        #     key=lambda h: (
+        #         h["createTime"],
+        #     ),
+        #     reverse=True,
+        # )
+        self.endResetModel()
+
+    def setData(self, index, hold, role=Qt.EditRole):
+        if role == Qt.EditRole:
+            self._rows[index.row()] = hold
+            self.dataChanged.emit(index, index)
+            return True
+
+    def data(self, index, role):
+        try :
+            row, col = index.row(), index.column()
+            if row >= self.rowCount() or col >= self.columnCount():
+                return None
+            tagged_book : LibbyTagging = self._rows[row]
+            # is_suspended = bool(
+            #     hold.get("suspensionFlag") and hold.get("suspensionEnd")
+            # ) and not hold.get("isAvailable")
+            # UserRole
+            if role == Qt.UserRole:
+                return tagged_book
+            
+            # TextAlignmentRole
+            if role == Qt.TextAlignmentRole and col >= 4:
+                return Qt.AlignCenter
+            
+            # hold_available = book.get("isAvailable", False)
+            # ForegroundRole
+            # if role == Qt.ForegroundRole and col == 2 and hold_available:
+            #     return QColor_fromString(PluginColors.Red)
+            # FontRole
+            # if role == Qt.FontRole and col == 5 and hold_available:
+            #     font = QFont()
+            #     font.setBold(True)
+            #     return font
+            # ToolTipRole
+            # card = self.get_card(book["cardId"])
+            
+
+            created = None
+            try :
+                ms : int = tagged_book.createTime
+
+                dt_object = datetime.fromtimestamp(ms / 1000.0)
+
+                created  = dt_as_local(dt_object)
+            except Exception as err1 :
+                CustomLogger.logger.exception(err1)
+                
+            # DisplayRole, DisplaySortRole
+            if role not in (Qt.DisplayRole, LibbyModel.DisplaySortRole):
+                return None
+            
+            if col == 0:
+                return tagged_book.sortTitle
+            if col == 1:
+                return tagged_book.sortAuthor
+            if col == 2:
+                if created :
+                    if role == LibbyModel.DisplaySortRole:
+                        return created.isoformat()
+            
+                    return format_date(created, tweaks["gui_timestamp_display_format"])
+                else :
+                    return "" 
+            if col == 3:
+                if self._cards and self._libraries :  
+                    lib = self.get_library_for_tagged_book(tagged_book)
+                    if lib :
+                        return lib                
+                return tagged_book.cardId or tagged_book.websiteId  or "" 
+            
+            if col == 4:
+                return tagged_book.titleFormat
+            if col == 5:
+                wait_days = tagged_book.waitDays
+                if wait_days is None :
+                    return f"{NEVER_AVAILABLE + 1:06d}" if role == LibbyModel.DisplaySortRole else ""   # unknown sorts last
+                if role == LibbyModel.DisplaySortRole:
+                    return f"{wait_days:06d}"
+                if wait_days == 0 :
+                    return ""
+                return "n/a" if wait_days == NEVER_AVAILABLE else str(wait_days)
+            if col == 6:
+                return get_tag_names_for_display(tagged_book.titleId, self._holds, self._loans, self.current_tag_uuid)
+        except Exception as err :
+            CustomLogger.logger.exception(err)
+            
+        return None
+
+
+class LibbyTaggedBooksSortFilterModel(LibbySortFilterModel):
+    def filterAcceptsRow(self, sourceRow, sourceParent):
+        if not self.filter_text:
+            return True
+        model = self.sourceModel()
+        index = model.index(sourceRow, 0, sourceParent)
+        tagged_book : LibbyTagging = model.data(index, Qt.UserRole)
+
+        library = model.get_library_for_tagged_book(tagged_book)
+
+        filter : str = self.filter_text
+
+        return (
+                filter in icu_lower(tagged_book.sortTitle)
+            or  filter in icu_lower(tagged_book.sortAuthor)
+            or  filter in icu_lower(tagged_book.titleFormat)
+            or  filter in icu_lower(library)                        
+        )
+
+
+
+class LibbyTagNamesModel(LibbyModel):
+    """
+    Underlying data model for the Tags combobox
+    """
+
+    column_headers: ClassVar[List[str]] = ["Name" , "Description"]
+
+    def __init__(self, parent, synced_state=None, db=None):
+        super().__init__(parent, synced_state, db)
+        self.sync(synced_state)
+
+    def sync(self, synced_state: Optional[Dict] = None):
+        super().sync(synced_state)
+
+        if synced_state :
+            CustomLogger.log_simple_string("Sync on LibbyTagNamesModel")
+
+            LibbyTagsClass.validate()
+            current_tags = LibbyTagsClass.get_libby_tags(True)
+            if current_tags :
+                self._rows = current_tags
+                self.sort_rows()
+            else :
+                CustomLogger.log_simple_string("LibbyTagsClass is not set")
+                    
+            LibbyTagsClass.validate()
+
+      
+    def sort_rows(self):
+        if self._rows :
+            CustomLogger.log_simple_string(f"Sorting rows {type(self._rows)}")
+            first = self._rows[0]
+            if first :
+                CustomLogger.log_simple_string(f"First item is of type  {type(first)}")
+
+                self.beginResetModel()
+                # self._rows.sort(key=lambda tag: tag.name)
+                # self._rows = sorted(self._rows, key=lambda c: c.name)
+                CustomLogger.log_simple_string(f"Sorted rows {type(self._rows)}")
+            self.endResetModel()
+
+    def notify_tag_changed(self, tag: LibbyTag) -> None:
+        # dataChanged (unlike beginResetModel/endResetModel) tells the view only
+        # this row's values changed - the row count/order is unaffected - so a
+        # QComboBox using this model as its source keeps its current selection.
+        # Identity (is), not equality, since LibbyTag's auto-generated __eq__
+        # would deep-compare every field including the (possibly large) taggings
+        # list - we want "the same object", not "an equal-looking one".
+        row = next((i for i, t in enumerate(self._rows) if t is tag), None)
+        if row is None:
+            return
+        top_left = self.index(row, 0)
+        bottom_right = self.index(row, self.columnCount() - 1)
+        self.dataChanged.emit(top_left, bottom_right)
+
+    def add_tag(self, tag: LibbyTag) -> int:
+        # Appends a newly created tag and returns its row. beginInsertRows (rather
+        # than a model reset) lets the combobox keep its current selection.
+        if self._rows is None:
+            self._rows = []
+        row = len(self._rows)
+        self.beginInsertRows(QModelIndex(), row, row)
+        self._rows.append(tag)
+        self.endInsertRows()
+        return row
+
+    def data(self, index, role):
+        try :
+
+            row, col = index.row(), index.column()
+            if row >= self.rowCount() or col >= self.columnCount():
+                return None
+            if not self._rows :
+                return None 
+            
+            libby_tag: LibbyTag = self._rows[row]
+            if not libby_tag :
+                return None
+            
+            if role == Qt.UserRole:
+                return libby_tag
+
+            if role == Qt.ToolTipRole:
+                return libby_tag.show_details()
+            
+            if role != Qt.DisplayRole:
+                return None
+            
+            if col == 0:
+                return libby_tag.name
+            if col == 1:
+                return libby_tag.description
+        except Exception as err :
+            CustomLogger.logger.exception(err)
+        return None
+

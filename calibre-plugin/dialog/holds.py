@@ -355,7 +355,7 @@ class HoldsDialogMixin(BaseDialogMixin):
         # find calibre matches
         self.add_find_library_match_menu_action(menu, selected_hold)
         # search for title
-        self.add_search_for_title_menu_action(menu, selected_hold)
+        self.add_search_for_title_menu_action(menu, selected_hold, search_for_author=True)
 
         edit_hold_action = menu.addAction(_("Manage hold"))
         edit_hold_action.setIcon(self.resources[PluginImages.Edit])

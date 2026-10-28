@@ -1,13 +1,19 @@
 
+import os
+import json
+from os.path import dirname
+
 from typing import TYPE_CHECKING
 from urllib.parse import urlencode
 
 if TYPE_CHECKING :
     from tools.CustomLogger import Redactor  
     from libby.client import LibbyClient  
+    from data.tags_classes import LibbyTagsClass, LibbyTagsRoot
 else :
     from calibre_plugins.overdrive_libby.tools.CustomLogger import Redactor  
     from calibre_plugins.overdrive_libby.libby.client import LibbyClient  
+    from calibre_plugins.overdrive_libby.data.tags_classes import LibbyTagsClass, LibbyTagsRoot
 
 from all import RunnableTests
 
@@ -45,6 +51,7 @@ class RedactorTests(RunnableTests):
 
         # Just confirm that the original data dictionary has not been changed
         self.assertEqual(data["Authorization"] , f"{fake_token}" , "Original headers should NOT be changed")
+
 
     def test_redact_list(self) :
 
@@ -116,7 +123,72 @@ class RedactorTests(RunnableTests):
         parsed = Redactor.parse_bytes(data)
 
         self.assertEqual(parsed, "days_to_suspend=0&email_address=")
-        
+
+    def test_redact_nested_class(self) :
+        fileName = os.path.join( dirname(__file__) , "tags_example.json")
+        with open(fileName, "r") as file: 
+            card_id          = "12345678"
+            redacted_card_id =  Redactor._mask_every_second_character(card_id)
+            Redactor.card_ids.append(card_id)
+            
+
+            data = json.load(file) 
+            LibbyTagsClass.set_root_from_dict(data)
+            LibbyTagsClass.initialised = True
+
+            root = LibbyTagsClass.get_libby_tags_root()
+
+            self.assertIsNotNone(root)
+            if not root :
+                return 
+            libby_tags_root : LibbyTagsRoot = root
+
+            LibbyTagsClass.validate()
+            libby_tags_root.validate()
+            
+            self.assertIsNotNone(libby_tags_root.tags)
+
+         
+            data = Redactor._redact_sensitive_data(libby_tags_root , "" , True)
+
+            self.assertIsInstance(data, dict) 
+            redacted : dict = data  # pyright: ignore[reportAssignmentType]
+            self.assertIsNotNone(redacted)
+
+            tags = redacted.get("tags", None) 
+            self.assertIsNotNone(tags)
+
+            redacted_cards = 0
+            if tags :
+                for tag in tags :
+                    taggings = tag.get("taggings" , None)
+                    self.assertIsNotNone(taggings)
+                    for taggedbook in taggings :
+                        if taggedbook :
+                            cardId = taggedbook.get("cardId" , None)
+                            self.assertEqual(cardId, redacted_card_id)
+                            redacted_cards = redacted_cards + 1
+            
+            
+            un_redacted_cards = 0
+            for tag in libby_tags_root.tags :
+                if tag and tag.taggings :
+                    for taggedbook in tag.taggings :
+                        if taggedbook :
+                            self.assertEqual(taggedbook.cardId, card_id)
+                            un_redacted_cards  = un_redacted_cards + 1
+
+                            taggedbook.validate()
+                    tag.validate()
+                            
+            self.assertEqual(redacted_cards , un_redacted_cards)
+            LibbyTagsClass.validate()  
+
+            for cardId in Redactor.card_ids :
+                self.assertNotIn(cardId , str(data), 'Card leaked')
+
+            self.assertNotIn(card_id, str(data), 'Card leaked')
+
 
 if __name__ == "__main__":
     RedactorTests.run_tests()

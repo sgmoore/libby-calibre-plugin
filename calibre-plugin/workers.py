@@ -10,18 +10,25 @@
 # Now being maintained at https://github.com/sgmoore/libby-calibre-plugin
 #
 
+from dataclasses import asdict
 import math
 from timeit import default_timer as timer
-from typing import Dict, List, Tuple
+import time
+from typing import Any, ClassVar, Dict, List, Optional, Tuple
 
+from . import PLUGIN_NAME, PLUGIN_DIR
 from calibre import browser
 from qt.core import QObject, pyqtSignal
 
-from .config import PREFS, PreferenceKeys
+from .config import PREFS, PreferenceKeys, developer_mode
 from .libby import LibbyClient, LibbyFormats
 from .overdrive import OverDriveClient, LibraryMediaSearchParams
 from .utils import SimpleCache
-from .tools.CustomLogger import CustomLogger
+from .tools.CustomLogger import CustomLogger, Redactor
+from .tools.debug_panel import DebugPanel
+
+from .data.from_dict import from_dict
+from .data.tags_classes import LibbyTag, LibbyTagging, LibbyTagsClass
 
 class OverDriveMediaSearchWorker(QObject):
     """
@@ -349,6 +356,78 @@ def extract_cached_items(
     return uncached_object_ids, cached_objects
 
 
+class MagazinesWorker(QObject):
+    """
+    Fetches the latest issue of each subscribed magazine. This is separate from SyncDataWorker so that the
+    OverDrive calls are only made once the Magazines tab is shown.
+    """
+
+    finished = pyqtSignal(list)
+    errored = pyqtSignal(Exception)
+
+    def setup(self, od_client: OverDriveClient, media_cache: SimpleCache, subscriptions: List[Dict]):
+        self.od_client = od_client
+        self.media_cache = media_cache
+        self.subscriptions = subscriptions
+
+    def run(self):
+        try:
+            self.finished.emit(self.fetch())
+        except Exception as err:
+            CustomLogger.logger.exception(err)
+            self.errored.emit(err)
+
+    def fetch(self) -> List[Dict]:
+        subscriptions = self.subscriptions
+        subbed_magazines: List[Dict] = []
+        if not subscriptions:
+            return subbed_magazines
+
+        CustomLogger.logger.info("Checking %d magazines", len(subscriptions))
+        # Fetch magazine details from OD
+        start = timer()
+        all_parent_magazine_ids = [s["parent_magazine_id"] for s in subscriptions]
+        total_pages = math.ceil(len(all_parent_magazine_ids) / OverDriveClient.MAX_PER_PAGE)
+        for page in range(1, 1 + total_pages):
+            # don't cache parent magazine IDs, only the latest issues
+            # to make sure that we'll always have the correct latest issue
+            parent_magazine_ids = all_parent_magazine_ids[
+                (page - 1) * OverDriveClient.MAX_PER_PAGE : page * OverDriveClient.MAX_PER_PAGE
+            ]
+            parent_magazines = self.od_client.media_bulk(title_ids=parent_magazine_ids)
+            # we re-query with the new title IDs because querying with the parent magazine ID
+            # returns an old estimatedReleaseDate, so if we want to sort by estimatedReleaseDate
+            # we need to re-query
+            latest_magazine_ids = [
+                # sometimes t["id"] is not the latest issue (due to misconfig?)
+                # so use t["recentIssues"] instead
+                t["recentIssues"][0]["id"] if t.get("recentIssues") else t["id"]
+                for t in parent_magazines
+            ]
+            uncached_latest_magazine_ids, titles = extract_cached_items(latest_magazine_ids, self.media_cache)
+            CustomLogger.logger.debug("Reusing %d cached media", len(titles))
+            CustomLogger.logger.debug("Fetching %d new media", len(uncached_latest_magazine_ids))
+            if uncached_latest_magazine_ids:
+                found = self.od_client.media_bulk(title_ids=uncached_latest_magazine_ids)
+                for m in found:
+                    self.media_cache.put(m["id"], m)
+                titles.extend(found)
+            for t in titles:
+                t["cardId"] = next(
+                    iter(
+                        [
+                            s["card_id"]
+                            for s in subscriptions
+                            if s["parent_magazine_id"] == t["parentMagazineTitleId"]
+                        ]
+                    ),
+                    None,
+                )
+            subbed_magazines.extend(titles)
+        CustomLogger.logger.info("OverDrive Magazines requests took %f seconds", timer() - start)
+        return subbed_magazines
+
+
 class SyncDataWorker(QObject):
     """
     Main sync worker
@@ -360,9 +439,10 @@ class SyncDataWorker(QObject):
     def __int__(self):
         super().__init__()
 
-    def setup(self, libraries_cache: SimpleCache, media_cache: SimpleCache):
+    def setup(self, libraries_cache: SimpleCache, media_cache: SimpleCache , refresh: bool):
         self.libraries_cache = libraries_cache
         self.media_cache = media_cache
+        self.refresh = refresh
 
     def run(self):
         libby_token: str = PREFS[PreferenceKeys.LIBBY_TOKEN]
@@ -370,7 +450,6 @@ class SyncDataWorker(QObject):
             self.finished.emit({})
             return
 
-        subscriptions = PREFS[PreferenceKeys.MAGAZINE_SUBSCRIPTIONS]
         total_start = timer()
         try:
             # Fetch libby sync state
@@ -380,14 +459,33 @@ class SyncDataWorker(QObject):
                 max_retries=PREFS[PreferenceKeys.NETWORK_RETRY],
                 timeout=PREFS[PreferenceKeys.NETWORK_TIMEOUT],
             )
-            synced_state = libby_client.sync()
 
-            CustomLogger.logger.info("Libby Sync request took %f seconds", timer() - start)
+            cached_synced_state = None
+            synced_state_cache = None
+            if developer_mode() and not self.refresh :
+                # Use cache To avoid syncing too often when in developer_mode
+                synced_state_cache = SimpleCache(persist_to_path=PLUGIN_DIR.joinpath(f"{PLUGIN_NAME}.synced_state.json"), cache_age_days=1 )
+            
+                if synced_state_cache :
+                    cached_synced_state = synced_state_cache.get('synced_state_cache') 
+
+            if cached_synced_state :
+                synced_state = cached_synced_state
+                CustomLogger.logger.info("Using cached Libby Sync state took %f seconds", timer() - start)
+            else :
+                synced_state = libby_client.sync()
+                CustomLogger.logger.info("Libby Sync request took %f seconds", timer() - start)
 
 
             # Fetch libraries details from OD and patch it onto synced state
             start = timer()
             cards = synced_state.get("cards", [])
+            if cards :
+                for card in cards :
+                    card_id  = card.get("cardId")
+                    if card_id and not card_id in Redactor.card_ids :
+                        Redactor.card_ids.append(card_id)
+
             all_website_ids = [str(c["library"]["websiteId"]) for c in cards]
             uncached_website_ids, libraries = extract_cached_items(
                 all_website_ids, self.libraries_cache
@@ -398,88 +496,309 @@ class SyncDataWorker(QObject):
                 max_retries=PREFS[PreferenceKeys.NETWORK_RETRY],
                 timeout=PREFS[PreferenceKeys.NETWORK_TIMEOUT],
             )
-            max_per_page = 24
-            total_pages = math.ceil(len(uncached_website_ids) / max_per_page)
-            for page in range(1, 1 + total_pages):
-                website_ids = uncached_website_ids[
-                    (page - 1) * max_per_page : page * max_per_page
-                ]
-                results = od_client.libraries(
-                    website_ids=website_ids, per_page=max_per_page
-                )
-                found = results.get("items", [])
-                for library in found:
-                    self.libraries_cache.put(str(library["websiteId"]), library)
-                libraries.extend(found)
-            CustomLogger.logger.info("OverDrive Libraries requests took %f seconds", timer() - start)
+            if len(uncached_website_ids) > 0 :
+                max_per_page = 24
+                total_pages = math.ceil(len(uncached_website_ids) / max_per_page)
+                for page in range(1, 1 + total_pages):
+                    website_ids = uncached_website_ids[
+                        (page - 1) * max_per_page : page * max_per_page
+                    ]
+                    results = od_client.libraries(
+                        website_ids=website_ids, per_page=max_per_page
+                    )
+                    found = results.get("items", [])
+                    for library in found:
+                        self.libraries_cache.put(str(library["websiteId"]), library)
+                    libraries.extend(found)
+                    
+                CustomLogger.logger.info("OverDrive Libraries requests took %f seconds", timer() - start)
             synced_state["__libraries"] = libraries
 
-            subbed_magazines = []
-            if subscriptions:
-                CustomLogger.logger.info("Checking %d magazines", len(subscriptions))
-                # Fetch magazine details from OD
-                start = timer()
-                all_parent_magazine_ids = [
-                    s["parent_magazine_id"] for s in subscriptions
-                ]
-                total_pages = math.ceil(
-                    len(all_parent_magazine_ids) / OverDriveClient.MAX_PER_PAGE
-                )
-                for page in range(1, 1 + total_pages):
-                    # don't cache parent magazine IDs, only the latest issues
-                    # to make sure that we'll always have the correct latest issue
-                    parent_magazine_ids = all_parent_magazine_ids[
-                        (page - 1)
-                        * OverDriveClient.MAX_PER_PAGE : page
-                        * OverDriveClient.MAX_PER_PAGE
-                    ]
-                    parent_magazines = od_client.media_bulk(
-                        title_ids=parent_magazine_ids
-                    )
-                    # we re-query with the new title IDs because querying with the parent magazine ID
-                    # returns an old estimatedReleaseDate, so if we want to sort by estimatedReleaseDate
-                    # we need to re-query
-                    latest_magazine_ids = [
-                        # sometimes t["id"] is not the latest issue (due to misconfig?)
-                        # so use t["recentIssues"] instead
-                        t["recentIssues"][0]["id"] if t.get("recentIssues") else t["id"]
-                        for t in parent_magazines
-                    ]
-                    uncached_latest_magazine_ids, titles = extract_cached_items(
-                        latest_magazine_ids, self.media_cache
-                    )
-                    CustomLogger.logger.debug("Reusing %d cached media", len(titles))
-                    CustomLogger.logger.debug(
-                        "Fetching %d new media", len(uncached_latest_magazine_ids)
-                    )
-                    if uncached_latest_magazine_ids:
-                        found = od_client.media_bulk(
-                            title_ids=uncached_latest_magazine_ids
-                        )
-                        for m in found:
-                            self.media_cache.put(m["id"], m)
-                        titles.extend(found)
-                    for t in titles:
-                        t["cardId"] = next(
-                            iter(
-                                [
-                                    s["card_id"]
-                                    for s in subscriptions
-                                    if s["parent_magazine_id"]
-                                    == t["parentMagazineTitleId"]
-                                ]
-                            ),
-                            None,
-                        )
-                    subbed_magazines.extend(titles)
-                CustomLogger.logger.info(
-                    "OverDrive Magazines requests took %f seconds", timer() - start
-                )
-            synced_state["__subscriptions"] = subbed_magazines
+            # The magazines are fetched separately, on demand, when the Magazines tab is shown (see MagazinesWorker)
+
+            enable_libby_tags = PREFS[PreferenceKeys.ENABLE_LIBBY_TAGS]  
+            if enable_libby_tags :
+                TagsWorker.sync_tags(libby_client, synced_state.get("loans", []), cards)
+
             CustomLogger.logger.info("Total Sync Time took %f seconds", timer() - total_start)
 
+            # If we are in developer mode and cached_synced_state is not used, the 
+            # save the synced_state_cache back to the cache
+            if developer_mode() and synced_state_cache :  # and not cached_synced_state :
+                synced_state_cache.put('synced_state_cache', synced_state)
+                synced_state_cache.save()
             self.finished.emit(synced_state)
+
         except Exception as err:
-            CustomLogger.logger.error("Sync failed after %f seconds", timer() - total_start)
+            CustomLogger.logger.error("Sync failed after %f seconds %s", timer() - total_start, str(err))
 
             self.errored.emit(err)
+
+class WaitDaysWorker(QObject):
+    """
+    Background worker that fills in the wait days of tagged books (see TagsWorker.update_wait_days)
+    """
+
+    finished = pyqtSignal()
+
+    def setup(self, od_client: OverDriveClient, library_key_for, tags: List[LibbyTag]):
+        self.od_client = od_client
+        self.library_key_for = library_key_for
+        self.tags = tags
+
+    def run(self):
+        try:
+            TagsWorker.update_wait_days(self.od_client, self.library_key_for, self.tags)
+        except Exception as err:
+            CustomLogger.logger.exception(err)
+        finally:
+            self.finished.emit()
+
+
+class TagsWorker :
+    """
+    Get tags 
+
+    Note, this is not a standard worker, but is called by SyncDataWorker
+
+    """
+
+    cache : SimpleCache
+
+    # How many on-loan books have been found missing from each tag (by tag uuid) since the plugin started, see add_missing_loans
+    missing_loan_counts : ClassVar[Dict[str, int]] = {}
+
+    @classmethod
+    def update_wait_days(cls, od_client : OverDriveClient, library_key_for, tags : List[LibbyTag]) -> None :
+        """
+        Fills in LibbyTagging.waitDays for every tagged book in the given tags, using the availability
+        of each title at the library it is tagged against. Tags are skipped if they are the 'Borrowed' tag,
+        where the wait days are of no interest.
+
+        This takes several seconds, so it is run in a background thread (see WaitDaysWorker) when the Tags tab is
+        shown or a tag is refreshed, rather than as part of the sync.
+        """
+        # imported here as models.py imports from the data classes and we don't want a circular import
+        from .models import get_waitdays_integer
+
+        start = timer()
+        by_library : Dict[str, Dict[str, List[LibbyTagging]]] = {}
+        for tag in tags :
+            if not tag or not tag.taggings or tag.is_borrowed_tag() :
+                continue
+            for tagging in list(tag.taggings) :     # a copy, as the GUI thread may replace the taggings while we run
+                try :
+                    library_key = library_key_for(tagging)
+                except Exception :  # e.g. a card that is no longer on the account
+                    library_key = ""
+                if library_key :
+                    by_library.setdefault(library_key, {}).setdefault(str(tagging.titleId), []).append(tagging)
+
+        total_titles = sum(len(titles) for titles in by_library.values())
+        calls = 0
+        updated = 0
+        max_per_call = OverDriveClient.MAX_PER_PAGE
+        for library_key, titles in by_library.items() :
+            title_ids = list(titles.keys())
+            for i in range(0, len(title_ids), max_per_call) :
+                chunk = title_ids[i : i + max_per_call]
+                try :
+                    calls += 1
+                    result = od_client.library_media_availability_bulk(library_key, chunk)
+                except Exception as err :
+                    CustomLogger.logger.exception(err)
+                    LibbyTagsClass.save_timing_info("library_media_availability_bulk failed for %s : %s", library_key, str(err))
+                    continue
+
+                # The shape of the response isn't documented, so cope with either a plain list or a dict wrapping one
+                items : Any = result
+                if isinstance(result, dict) :
+                    items = next((v for v in result.values() if isinstance(v, list)), [])
+                if calls == 1 :
+                    CustomLogger.log_and_format(result, "library_media_availability_bulk first response")
+
+                for item in items :
+                    if not isinstance(item, dict) :
+                        continue
+                    title_id = str(item.get("id") or item.get("titleId") or "")
+                    for tagging in titles.get(title_id, []) :
+                        tagging.waitDays = get_waitdays_integer(tagging.sortTitle, library_key, item)
+                        updated += 1
+
+        LibbyTagsClass.save_timing_info(
+            "update_wait_days took %f seconds : %d calls, %d libraries, %d titles, %d taggings updated",
+            timer() - start, calls, len(by_library), total_titles, updated)
+
+    @classmethod
+    def add_missing_loans(cls, tag : LibbyTag, loans : List[Dict], cards : List[Dict], libby_client : Optional[LibbyClient] = None) -> List[LibbyTagging] :
+        """
+        Libby's own apps add a book to the 'Borrowed' tag when they borrow it, but nothing does that for books borrowed
+        by this plugin. So if any of the loans are missing from the tag, add them here (to Libby if there is a client,
+        and to the tag we hold) and say so on the Debug tab.
+        Does nothing if the tag is not the 'Borrowed' tag. Returns the taggings that were added.
+        """
+        added : List[LibbyTagging] = []
+        if not tag or not loans or not tag.is_borrowed_tag() :
+            return added
+
+        tagged_ids = {t.titleId for t in (tag.taggings or [])}
+        website_ids = {str(c.get("cardId")) : (c.get("library") or {}).get("websiteId") for c in cards}
+        for loan in loans :
+            try :
+                title_id = int(loan["id"])
+                if title_id in tagged_ids :
+                    continue
+                card_id = str(loan.get("cardId", ""))
+                type_id = (loan.get("type") or {}).get("id", "")
+                tagging = LibbyTagging(
+                    titleId = title_id,
+                    websiteId = int(website_ids.get(card_id) or loan.get("websiteId") or 0),
+                    cardId = card_id,
+                    createTime = int(time.time() * 1000),
+                    titleFormat = "audiobook" if type_id == "audiobook" else "magazine" if type_id == "magazine" else "book",
+                    sortTitle = loan.get("sortTitle", ""),
+                    sortAuthor = loan.get("firstCreatorSortName", ""),
+                )
+                if libby_client :
+                    try :
+                        libby_client.add_title_tag_by_id(tag.uuid, tag.name, str(title_id), str(tagging.websiteId), card_id)
+                    except Exception as err :
+                        # Still show it locally, but say that Libby wasn't updated
+                        CustomLogger.logger.exception(err)
+                        DebugPanel.add(f"Could not add {tagging.sortTitle} ({title_id}) to the '{tag.name}' tag on Libby : {err}")
+                tag.add_tagging(tagging)
+                tagged_ids.add(title_id)
+                added.append(tagging)
+            except Exception as err :
+                CustomLogger.logger.exception(err)
+
+        if added :
+            cls.missing_loan_counts[tag.uuid] = cls.missing_loan_counts.get(tag.uuid, 0) + len(added)
+            message =(f"The '{tag.name}' tag was missing {len(added)} book(s) that are on loan, so they have been added"
+                       + (" to Libby" if libby_client else "") + " : "
+                       + ", ".join(f"{t.sortTitle} ({t.titleId})" for t in added))
+            CustomLogger.logger.info(message)
+            DebugPanel.add(message)
+        return added
+
+    @classmethod
+    def sync_tags(cls, libby_client : LibbyClient, loans : Optional[List[Dict]] = None, cards : Optional[List[Dict]] = None) :
+
+        start = timer()
+        LibbyTagsClass.save_timing_info("\r\n")
+        LibbyTagsClass.save_timing_info("TagsWorker.sync_tags")
+        try:
+            CustomLogger.logger.info("Attempting to get libby tags")
+            cls.cache = SimpleCache(persist_to_path=PLUGIN_DIR.joinpath(f"{PLUGIN_NAME}.tags.json"), cache_age_days=9999)    
+            LibbyTagsClass.save_timing_info("Loaded cache from file")
+            raw_cached_tags = cls.cache.get('tags')
+            if developer_mode() and raw_cached_tags :
+                LibbyTagsClass.set_root_from_dict(raw_cached_tags)
+                LibbyTagsClass.save_timing_info("LibbyTagsClass.set_root_from_dict from cache")
+                LibbyTagsClass.initialised = True
+                CustomLogger.log_simple_string("Using cache")
+
+            else :
+                raw_libby_tags = libby_client.raw_libby_tags()
+                LibbyTagsClass.save_timing_info("libby_client.raw_libby_tags()")
+                CustomLogger.logger.info("Libby tags returned")
+                CustomLogger.log_and_format(raw_libby_tags)
+
+                LibbyTagsClass.set_root_from_dict(raw_libby_tags)
+                LibbyTagsClass.save_timing_info("LibbyTagsClass.set_root_from_dict from raw_libby_tags")
+       
+            # If we have just performed a new call to libby to get the new tags, then it will have returned all the tags,
+            # but only some of the tagged books aka taggings. If we have a cache of the full tags and taggings, then we
+            # should try to merge in the missing taggings.
+
+            if raw_cached_tags and not developer_mode() :
+
+                cached_tags_by_uuid = {t.get('uuid'): t for t in raw_cached_tags.get('tags', [])}
+                libby_tags = LibbyTagsClass.libby_tags_root.tags
+                for libby_tag in libby_tags :
+                    if libby_tag.is_fully_loaded() :    # if we are already fully loaded, then we don't need the cache
+                        continue
+
+                    cached_tag = cached_tags_by_uuid.get(libby_tag.uuid)
+                    raw_cached_taggings = cached_tag.get('taggings') if cached_tag else None
+                    if raw_cached_taggings and libby_tag.taggings :
+                        existing_title_ids = {t.titleId for t in libby_tag.taggings}
+                        cached_taggings = (from_dict(LibbyTagging, raw_tagging) for raw_tagging in raw_cached_taggings)
+                        new_taggings = [t for t in cached_taggings if t.titleId not in existing_title_ids]
+                        if new_taggings :
+                            libby_tag.taggings.extend(new_taggings)
+                            CustomLogger.log_simple_string(f"After Merging from cache {libby_tag.show_details()} ")
+                            LibbyTagsClass.save_timing_info("merged tags" + libby_tag.name)
+
+            LibbyTagsClass.save_timing_info("Before log_and_format 2")
+            
+            CustomLogger.log_and_format(LibbyTagsClass.libby_tags_root.tags )
+            LibbyTagsClass.save_timing_info("After log_and_format 2")
+            LibbyTagsClass.validate()
+            LibbyTagsClass.save_timing_info("After validate")
+            
+            for tag in LibbyTagsClass.libby_tags_root.tags :
+                if tag and tag.taggings :
+                    for taggedbook in tag.taggings :
+                        if taggedbook and taggedbook.cardId :
+                            if '*' in taggedbook.cardId :
+                                CustomLogger.log_simple_string(f"{taggedbook.cardId} should not be redacted" )
+
+            LibbyTagsClass.save_timing_info("Syncing tags took %f seconds" , timer() - start)
+
+            for tag in LibbyTagsClass.libby_tags_root.tags :
+                if tag :
+                    CustomLogger.log_simple_string(f"Checking if tag is fully loaded for {tag.show_details()}")
+                    if not tag.is_fully_loaded() :
+                        TagsWorker.full_refresh_of_libby_tag(libby_client, tag, saveToCache=False)
+                        CustomLogger.log_simple_string(f"After refresh : {tag.show_details()}")
+
+            for tag in LibbyTagsClass.libby_tags_root.tags :
+                cls.add_missing_loans(tag, loans or [], cards or [], libby_client)
+
+        except Exception as err2:
+            CustomLogger.log_simple_string("Could not get/parse tags")
+            CustomLogger.logger.exception(err2)
+
+            LibbyTagsClass.save_timing_info("Syncing tags errored %s", str(err2))
+            LibbyTagsClass.save_timing_info("Syncing tags errored after %f seconds" , timer() - start)
+            raise 
+
+        LibbyTagsClass.initialised = True
+        cls.update_cache()
+
+
+    @classmethod
+    def update_cache(cls) -> None :
+        if cls.cache :
+            cls.cache.put('tags' , asdict(LibbyTagsClass.libby_tags_root))
+            cls.cache.save()
+            CustomLogger.log_simple_string('Updated Tags cache')
+        else :
+            CustomLogger.log_simple_string('Tags cache has not been initialised')
+
+    @classmethod
+    def full_refresh_of_libby_tag(cls, libby_client : LibbyClient , libby_tag : LibbyTag , saveToCache : bool) -> None :
+        if libby_tag :
+            timer_start = timer()
+            CustomLogger.log_simple_string(f'Refresh {libby_tag.name}')
+            # Refresh tag and pull down all the tagged books. Note we don't use totalTaggings as that is the number of books that
+            # we know have been tagged, but it is possible this is out-of-date, so we look for a higher number.
+            dict = libby_client.tag(libby_tag.uuid, libby_tag.name, (0, libby_tag.totalTaggings + 1000))
+
+            updated_tag : LibbyTag = from_dict(LibbyTag , dict['tag'])
+            CustomLogger.log_and_format(updated_tag, "Updated tagged books")
+            if not updated_tag.taggings :
+                updated_tag.taggings = []
+            
+            libby_tag.replace_taggings(updated_tag.taggings, updated_tag.totalTaggings)
+            
+            timer_total = timer()
+            LibbyTagsClass.save_timing_info("Refresh total took %f seconds for %d tagged books", timer_total - timer_start , len(updated_tag.taggings))
+
+            LibbyTagsClass.validate()
+
+            if saveToCache :
+               cls.update_cache()
+                
+            

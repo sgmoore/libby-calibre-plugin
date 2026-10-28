@@ -13,7 +13,7 @@ import logging
 from pathlib import Path
 
 from calibre.constants import DEBUG, config_dir
-from calibre.gui2 import open_url
+from calibre.gui2 import error_dialog, open_url
 from calibre.gui2.actions import InterfaceAction
 from qt.core import QIcon, QPixmap, QSize, QToolButton
 
@@ -35,6 +35,8 @@ from .dialog import (
     MagazinesDialogMixin,
     SearchDialogMixin,
     AdvancedSearchDialogMixin,
+    TagsDialogMixin,
+    DebugDialogMixin,
 )
 from .utils import (
     CARD_ICON,
@@ -47,7 +49,7 @@ from .utils import (
 from .tools.guiMode import GuiMode
 
 from .tools.CustomLogger import CustomLogger
-from typing import TYPE_CHECKING
+from typing import Optional, Tuple, TYPE_CHECKING
 
 
 PLUGIN_DIR = Path(config_dir, PLUGINS_FOLDER_NAME)
@@ -87,15 +89,15 @@ class OverdriveLibbyAction(InterfaceAction):
         try:
             image_resources = get_resources(
                 [v.file for v in ICON_MAP.values()]
-                + [PLUGIN_ICON, CARD_ICON, COVER_PLACEHOLDER, CI_COMMIT_TXT],
+                + [PLUGIN_ICON, CARD_ICON, COVER_PLACEHOLDER],
                 print_tracebacks_for_missing_resources=DEBUG,  # noqa
-            )
+            )               
         except TypeError:
             # older than 6.2.0
             # ref: https://github.com/kovidgoyal/calibre/commit/ef6c2b439f3870c9b87184a63441ede054db0e34
             image_resources = get_resources(
                 [v.file for v in ICON_MAP.values()]
-                + [PLUGIN_ICON, CARD_ICON, COVER_PLACEHOLDER, CI_COMMIT_TXT],
+                + [PLUGIN_ICON, CARD_ICON, COVER_PLACEHOLDER],
             )
 
         self.resources = {}
@@ -106,17 +108,26 @@ class OverdriveLibbyAction(InterfaceAction):
 
         # card icon
         self.resources[PluginImages.Card] = image_resources.pop(CARD_ICON)
-        if CI_COMMIT_TXT in image_resources:
-            self.development_version = (
-                image_resources.pop(CI_COMMIT_TXT).decode("utf-8").strip()
-            )
-            if logger.handlers:
-                logger.handlers[0].setFormatter(
-                    logging.Formatter(
-                        f'[{PLUGIN_NAME}/{".".join([str(d) for d in __version__])}'
-                        f"*{self.development_version[:7]}] %(message)s"
-                    )
-                )
+
+        # check if development, i.e. zip file contains commit.txt
+        try :
+            ci_commit = get_resources(CI_COMMIT_TXT , print_tracebacks_for_missing_resources=False)
+            if ci_commit :
+                if isinstance(ci_commit, bytes) :
+                    ci_commit = ci_commit.decode("utf-8")
+                if isinstance(ci_commit, str) :
+                    self.development_version = ci_commit.strip() 
+                        
+                    formatter = logging.Formatter(
+                                f'[{PLUGIN_NAME}/{".".join([str(d) for d in __version__])}'
+                                f"*{self.development_version[:7]}] %(message)s"
+                            )
+                    if logger.handlers:
+                        logger.handlers[0].setFormatter(formatter)
+                    CustomLogger.ch.setFormatter(formatter)
+        except Exception as err:
+            print(err) 
+
 
         # book cover placeholder
         cover_pixmap = QPixmap(150, 200)
@@ -144,6 +155,22 @@ class OverdriveLibbyAction(InterfaceAction):
             triggered=lambda: self.interface_action_base_plugin.do_user_config(
                 self.gui
             ),
+        )
+        self.create_menu_action(
+            qaction_menu,
+            "overdrive-libby-search-book",
+            _("Search for this book"),
+            self.resources[PluginImages.Search],
+            description=_("Search Libby for the book selected in calibre"),
+            triggered=lambda: self.search_for_selected_book(author_only=False),
+        )
+        self.create_menu_action(
+            qaction_menu,
+            "overdrive-libby-search-author",
+            _("Search for books by this author"),
+            self.resources[PluginImages.Search],
+            description=_("Search Libby for books by the author of the book selected in calibre"),
+            triggered=lambda: self.search_for_selected_book(author_only=True),
         )
         self.create_menu_action(
             qaction_menu,
@@ -201,6 +228,40 @@ class OverdriveLibbyAction(InterfaceAction):
         self.media_cache.clear()
         self.media_cache.save()
 
+    def search_for_selected_book(self, author_only: bool):
+        """
+        Opens the plugin and searches Libby for the title/author of the book currently selected in calibre.
+        """
+        book_ids = list(self.gui.library_view.get_selected_ids())
+        if len(book_ids) != 1:
+            error_dialog(
+                self.gui,
+                _("Search Libby"),
+                _("Please select a single book in calibre to search for."),
+                show=True,
+            )
+            return
+
+        db = self.gui.current_db.new_api
+        title = (db.field_for("title", book_ids[0]) or "").strip()
+        authors = db.field_for("authors", book_ids[0]) or ()
+        author = authors[0].strip() if authors else ""
+        if author.casefold() == "unknown":
+            author = ""
+
+        if author_only and not author:
+            error_dialog(
+                self.gui,
+                _("Search Libby"),
+                _("The selected book does not have an author."),
+                show=True,
+            )
+            return
+
+        self.show_dialog()
+        if self.main_dialog:  # it will not be open if the plugin still has no token
+            self.main_dialog.search_for_book("" if author_only else title, author, force_advanced=True)
+
     def show_dialog(self):
         base_plugin_object = self.interface_action_base_plugin
         do_user_config = base_plugin_object.do_user_config
@@ -212,6 +273,7 @@ class OverdriveLibbyAction(InterfaceAction):
             # If we still do not have a token, then exit
             if (not bool(PREFS[PreferenceKeys.LIBBY_TOKEN])) :
                 return     
+
 
 
         if not self.main_dialog:
@@ -248,10 +310,12 @@ class OverdriveLibbyAction(InterfaceAction):
 
 
 class OverdriveLibbyDialog(
+    DebugDialogMixin,
     CardsDialogMixin,
     AdvancedSearchDialogMixin,
     SearchDialogMixin,
     MagazinesDialogMixin,
+    TagsDialogMixin,
     HoldsDialogMixin,
     LoansDialogMixin,
     BaseDialogMixin,
@@ -282,6 +346,9 @@ class OverdriveLibbyDialog(
         if PREFS[PreferenceKeys.DISABLE_TAB_MAGAZINES]:
             self.tabs.setTabVisible(self.magazines_tab_index, False)
 
+        if not PREFS[PreferenceKeys.ENABLE_LIBBY_TAGS] :
+            self.tabs.setTabVisible(self.tags_tab_index, False)
+
         if (
             PREFS[PreferenceKeys.LAST_SELECTED_TAB]
             and self.tabs.count() > PREFS[PreferenceKeys.LAST_SELECTED_TAB]
@@ -291,7 +358,37 @@ class OverdriveLibbyDialog(
         self.search_mode_changed.connect(lambda s: self.toggle_search_mode(s))
         self.search_mode_changed.emit(PREFS[PreferenceKeys.SEARCH_MODE])
 
-        self.sync()
+        # A search requested from calibre's menu while the dialog is still syncing waits for the sync to finish,
+        # as the search needs the library cards. This is connected after all the tabs' sync_ended handlers, so
+        # they have already loaded the new data by the time it runs.
+        self._pending_search: Optional[Tuple[str, str, bool]] = None
+        self.sync_ended.connect(self.run_pending_search)
+
+        self.sync(refresh =False)
+
+    def search_for_book(self, title: str, author: str, force_advanced: bool = False):
+        if self._sync_thread.isRunning():
+            self._pending_search = (title, author, force_advanced)
+        else:
+            self._search_for(title, author, force_advanced)
+
+    def run_pending_search(self, value: dict):
+        pending, self._pending_search = self._pending_search, None
+        if pending and value:  # value is empty if the sync failed
+            self._search_for(*pending)
+
+    def _search_for(self, title: str, author: str, force_advanced: bool):
+        if force_advanced and PREFS[PreferenceKeys.SEARCH_MODE] != SearchMode.ADVANCED:
+            # Same as the toggle button on the basic search tab. The basic search can't search by author alone, it
+            # returns lots of books by other authors. This also hides the basic search tab.
+            PREFS[PreferenceKeys.SEARCH_MODE] = SearchMode.ADVANCED
+            self.search_mode_changed.emit(SearchMode.ADVANCED)
+
+        # Otherwise do the same as the context menus: use whichever type of search is currently in use
+        if PREFS[PreferenceKeys.SEARCH_MODE] == SearchMode.ADVANCED:
+            self.adv_search_for(title, author)
+        else:
+            self.search_for(f"{title} {author}".strip())
 
     def toggle_search_mode(self, search_mode: str):
         # this doesn't seem to work when toggling between basic and advance

@@ -12,9 +12,10 @@
 
 import io
 import logging
+from pathlib import Path
 import sys
 
-from calibre.constants import DEBUG
+from calibre.constants import DEBUG , config_dir
 from calibre.customize import InterfaceActionBase
 
 from typing import TYPE_CHECKING, ClassVar, List
@@ -25,10 +26,11 @@ if TYPE_CHECKING:
 
 load_translations()
  
-__version__ = (0, 3, 102)
+__version__ = (0, 3, 104)
 PLUGIN_NAME = "overdrive_libby"
 PLUGIN_ICON = "images/plugin.svg"
 PLUGINS_FOLDER_NAME = "plugins"
+PLUGIN_DIR = Path(config_dir, PLUGINS_FOLDER_NAME)
 
 DEMO_MODE = False  # make it easier for screenshots :P
 
@@ -43,7 +45,6 @@ ch.setFormatter(
 )
 logger.addHandler(ch)
 logger.setLevel(logging.INFO if not DEBUG else logging.DEBUG)
-
 
 class ActionLibby(InterfaceActionBase):
     """

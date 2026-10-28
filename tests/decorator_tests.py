@@ -146,7 +146,6 @@ class DecoratorTests(RunnableTests):
             CustomLogger.logger.level = storeLevel
         
 
-
 # Run with:
 # All tests    : calibre-customize -b calibre-plugin && calibre-debug -e tests/decorator_tests.py
 # Specific test: calibre-customize -b calibre-plugin && calibre-debug -e tests/decorator_tests.py -- --method test_one_plus_one

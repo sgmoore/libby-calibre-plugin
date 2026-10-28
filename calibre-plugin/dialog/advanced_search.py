@@ -13,7 +13,7 @@ from threading import Lock
 from typing import Dict, List, Optional
 from datetime import datetime
 
-from calibre.constants import DEBUG, config_dir 
+from calibre.constants import DEBUG
 
 from qt.core import (
     QAbstractItemView,
@@ -54,7 +54,7 @@ from ..overdrive import LibraryMediaSearchParams
 from ..utils import PluginImages
 from ..workers import OverDriveLibraryMediaSearchWorker
 
-from .. import PLUGIN_NAME, PLUGINS_FOLDER_NAME
+from .. import PLUGIN_DIR, PLUGIN_NAME
 from ..tools.CustomLogger import CustomLogger, Redactor
 
 from typing import TYPE_CHECKING
@@ -67,8 +67,6 @@ if TYPE_CHECKING:
 load_translations()
 
 def getSearchResultsFolder() :
-    from pathlib import Path
-    PLUGIN_DIR = Path(config_dir, PLUGINS_FOLDER_NAME)
     documents_folder= PLUGIN_DIR.joinpath(f"{PLUGIN_NAME} Search Results")
     if not documents_folder.exists():
         documents_folder.mkdir(parents=True, exist_ok=True)

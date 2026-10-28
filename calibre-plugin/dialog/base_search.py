@@ -11,12 +11,13 @@
 #
 import copy
 
+from ..data.tags_classes import LibbyTagsClass
 from qt.core import Qt, QMenu, QIcon, QCursor
 
 from .base import BaseDialogMixin
 from .. import DEMO_MODE
 from ..compat import _c
-# from ..config import PREFS, PreferenceKeys, BorrowActions
+from ..config import PREFS, PreferenceKeys # , BorrowActions
 from ..libby import LibbyClient
 from ..models import get_media_title, truncate_for_display, get_waitdays_integer 
 from ..utils import PluginImages, obfuscate_name
@@ -292,6 +293,44 @@ class SearchBaseDialog(BaseDialogMixin):
                 )
             )
         menu.addMenu(view_in_overdrive_menu)
+
+        if PREFS[PreferenceKeys.ENABLE_LIBBY_TAGS] :
+
+            libby_tags_menu = QMenu(_("Tags as ..."))
+            libby_tags_menu.setIcon(self.resources[PluginImages.Information])
+            libby_tags_menu.setToolTipsVisible(True)
+
+            libby_tags = LibbyTagsClass.get_libby_tags(False)
+            if libby_tags :
+                for tag in libby_tags :
+
+                    # Create a new Submenu for each tag. Note - we need to set the parent to libby_tags_menu so Qt's own ownership keeps this submenu alive.
+                    # Without a parent, each one loses its only Python reference on the next loop iteration and gets garbage collected before the menu is ever
+                    # shown, which results in just the last submenu being displayed.
+                    libby_tag_submenu = QMenu(tag.name, libby_tags_menu)
+                    libby_tag_submenu.setToolTip(tag.description)
+                    libby_tags_menu.addMenu(libby_tag_submenu)
+
+                    for site in available_sites:
+                        _card = site["__card"]
+                        card_id    = _card["cardId"]
+                        library    = site["__library"]
+                        website_Id = library["websiteId"]
+                        tag_action = libby_tag_submenu.addAction(
+                                    QIcon(self.get_card_pixmap(site["__library"])),
+                                    _card["advantageKey"]
+                                    if not DEMO_MODE
+                                    else obfuscate_name(_card["advantageKey"]),
+                                )
+                        tag_action.setToolTip(library["name"])
+                        tag_action.triggered.connect(
+                            lambda checked, tag=tag, card_id=card_id, website_Id=website_Id: 
+                            self.tag_action_triggered([mi], model, tag, card_id, website_Id)
+                        )
+                    CustomLogger.log_simple_string(f'Added {tag.name} to context_menu')
+            else :
+                CustomLogger.log_simple_string('No libby tags added to context_menu')
+            menu.addMenu(libby_tags_menu)
 
         selected_search = view.indexAt(pos).data(Qt.UserRole)
         # view book details
