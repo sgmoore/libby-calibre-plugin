@@ -426,7 +426,10 @@ class TagsDialogMixin(BaseDialogMixin):
                 if libby_tagging.cardId :
                     card = self.tag_names_model.get_card(libby_tagging.cardId)
                 else :
-                    card = self.get_card_for_library(libby_tagging.websiteId)
+                    card = self.tag_names_model.get_card_for_library(libby_tagging.websiteId)
+                if not card :
+                    CustomLogger.log_simple_string(f"No card found for {libby_tagging.show_details()}")
+                    continue
 
                 availability = self.overdrive_client.library_media_availability(library_key, title_id_str)
                 if not availability.get("isAvailable", False) :
