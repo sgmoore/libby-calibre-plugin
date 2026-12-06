@@ -444,7 +444,7 @@ class TagsDialogMixin(BaseDialogMixin):
                         description = _c("This title is no longer available at this library")
                     
                     error_dialog(self, _c("Unavailable"), description , show=True,)
-                    return
+                    continue
 
                 media = self.overdrive_client.media(title_id_str)
                 media_for_borrow = copy.deepcopy(media)
