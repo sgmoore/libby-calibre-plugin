@@ -271,29 +271,40 @@ class TagsDialogMixin(BaseDialogMixin):
 
         thread = QThread()
         worker = WaitDaysWorker()
-        worker.setup(self.overdrive_client, self.tagged_books_model.get_library_for_tagged_book, tags)
+        worker.setup(self.overdrive_client, self.tagged_books_model.get_library_for_tagged_book, tags, self.media_cache,
+                     self.get_selected_tag())
         worker.moveToThread(thread)
         thread.worker = worker      # type: ignore[attr-defined]  # keeps the worker alive, as in _get_sync_thread
         thread.started.connect(worker.run)
+
+        def series_updated():
+            self.refresh_wait_days_and_series_columns()
 
         def finished():
             thread.quit()
             thread.wait()
             self._wait_days_thread = None
-            try:
-                model = self.tagged_books_model
-                if model.rowCount() > 0:
-                    model.dataChanged.emit(model.index(0, 5), model.index(model.rowCount() - 1, 5))
-            except RuntimeError as err:
-                CustomLogger.logger.warning("Error showing wait days: %s", err)  # UI closed while fetching
+            if not self.refresh_wait_days_and_series_columns():
                 return
             pending, self._wait_days_pending = self._wait_days_pending, None
             if pending:
                 self.start_wait_days_update(pending)
 
+        worker.series_updated.connect(series_updated)
         worker.finished.connect(finished)
         self._wait_days_thread = thread
         thread.start()
+
+    def refresh_wait_days_and_series_columns(self) -> bool:
+        # the Series and Wait days columns, which are filled in by the background thread. Returns False if the UI has gone
+        try:
+            model = self.tagged_books_model
+            if model.rowCount() > 0:
+                model.dataChanged.emit(model.index(0, 5), model.index(model.rowCount() - 1, 6))
+        except RuntimeError as err:
+            CustomLogger.logger.warning("Error showing wait days and series: %s", err)  # UI closed while fetching
+            return False
+        return True
 
     def get_selected_tag(self) -> Optional[LibbyTag]:
         # The combobox is the single source of truth for "which tag is selected" -

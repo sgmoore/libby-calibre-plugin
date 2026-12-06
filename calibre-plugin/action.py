@@ -47,6 +47,7 @@ from .utils import (
     svg_to_qicon,
 )
 from .tools.guiMode import GuiMode
+from .workers import TagsWorker
 
 from .tools.CustomLogger import CustomLogger
 from typing import Optional, Tuple, TYPE_CHECKING
@@ -227,6 +228,7 @@ class OverdriveLibbyAction(InterfaceAction):
         self.libraries_cache.save()
         self.media_cache.clear()
         self.media_cache.save()
+        TagsWorker.clear_series_cache()
 
     def search_for_selected_book(self, author_only: bool):
         """

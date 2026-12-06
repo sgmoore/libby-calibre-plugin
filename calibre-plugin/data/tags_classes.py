@@ -150,6 +150,9 @@ class LibbyTagging :
     # Not returned by the tags api. Filled in from library_media_availability_bulk (see TagsWorker.update_wait_days).
     # None = unknown, 0 = available now, NEVER_AVAILABLE (models.py) = not owned/never available, else estimated days
     waitDays    : Optional[int] = None
+    # Not returned by the tags api. Filled in from the OverDrive media details (see TagsWorker.update_series).
+    # None = not fetched yet, "" = fetched but the book is not in a series, else eg "Jack Reacher 1"
+    series      : Optional[str] = None
     # properties
     # bisacCodes
     # audiences

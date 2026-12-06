@@ -1390,11 +1390,12 @@ class LibbyTaggedBooksModel(LibbyModel):
         _c("Title"),
         _c("Author"),
         _("Added"),
-        _("Library"),
         _c("Format"),
+        _("Library"),
+        _("Series"),
         _("Wait days"),
         _("Other Tags"),
-    ]
+    ]    # the last five are in the same order as the Search tab
     # filter_hide_unavailable_holds = True
 
     def __init__(self, parent, synced_state=None, db=None):
@@ -1435,7 +1436,7 @@ class LibbyTaggedBooksModel(LibbyModel):
 
     def notify_other_tags_changed(self):
         if self.rowCount() > 0:
-            self.dataChanged.emit(self.index(0, 6), self.index(self.rowCount() - 1, 6))
+            self.dataChanged.emit(self.index(0, 7), self.index(self.rowCount() - 1, 7))
 
     def sort_rows(self):
         self.beginResetModel()
@@ -1468,7 +1469,7 @@ class LibbyTaggedBooksModel(LibbyModel):
                 return tagged_book
             
             # TextAlignmentRole
-            if role == Qt.TextAlignmentRole and col >= 4:
+            if role == Qt.TextAlignmentRole and col in (3, 6, 7):
                 return Qt.AlignCenter
             
             # hold_available = book.get("isAvailable", False)
@@ -1511,15 +1512,21 @@ class LibbyTaggedBooksModel(LibbyModel):
                 else :
                     return "" 
             if col == 3:
+                return tagged_book.titleFormat
+            if col == 4:
                 if self._cards and self._libraries :  
                     lib = self.get_library_for_tagged_book(tagged_book)
                     if lib :
                         return lib                
                 return tagged_book.cardId or tagged_book.websiteId  or "" 
             
-            if col == 4:
-                return tagged_book.titleFormat
             if col == 5:
+                # filled in by a background thread, so blank until then
+                series = tagged_book.series or ""
+                if role == LibbyModel.DisplaySortRole or not series :
+                    return series
+                return truncate_for_display(series)
+            if col == 6:
                 wait_days = tagged_book.waitDays
                 if wait_days is None :
                     return f"{NEVER_AVAILABLE + 1:06d}" if role == LibbyModel.DisplaySortRole else ""   # unknown sorts last
@@ -1528,7 +1535,7 @@ class LibbyTaggedBooksModel(LibbyModel):
                 if wait_days == 0 :
                     return ""
                 return "n/a" if wait_days == NEVER_AVAILABLE else str(wait_days)
-            if col == 6:
+            if col == 7:
                 return get_tag_names_for_display(tagged_book.titleId, self._holds, self._loans, self.current_tag_uuid)
         except Exception as err :
             CustomLogger.logger.exception(err)
@@ -1552,7 +1559,8 @@ class LibbyTaggedBooksSortFilterModel(LibbySortFilterModel):
                 filter in icu_lower(tagged_book.sortTitle)
             or  filter in icu_lower(tagged_book.sortAuthor)
             or  filter in icu_lower(tagged_book.titleFormat)
-            or  filter in icu_lower(library)                        
+            or  filter in icu_lower(library)
+            or  filter in icu_lower(tagged_book.series or "")
         )
 
 

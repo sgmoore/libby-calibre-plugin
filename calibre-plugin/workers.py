@@ -11,10 +11,13 @@
 #
 
 from dataclasses import asdict
+import json
 import math
+import os
+from threading import Lock
 from timeit import default_timer as timer
 import time
-from typing import Any, ClassVar, Dict, List, Optional, Tuple
+from typing import Any, Callable, ClassVar, Dict, List, Optional, Tuple
 
 from . import PLUGIN_NAME, PLUGIN_DIR
 from calibre import browser
@@ -540,15 +543,23 @@ class WaitDaysWorker(QObject):
     """
 
     finished = pyqtSignal()
+    series_updated = pyqtSignal()       # the series of the displayed tag are known, the rest are still being fetched
 
-    def setup(self, od_client: OverDriveClient, library_key_for, tags: List[LibbyTag]):
+    def setup(self, od_client: OverDriveClient, library_key_for, tags: List[LibbyTag], media_cache: Optional[SimpleCache] = None,
+              priority_tag: Optional[LibbyTag] = None):
         self.od_client = od_client
         self.library_key_for = library_key_for
         self.tags = tags
+        self.media_cache = media_cache
+        self.priority_tag = priority_tag
 
     def run(self):
         try:
             TagsWorker.update_wait_days(self.od_client, self.library_key_for, self.tags)
+        except Exception as err:
+            CustomLogger.logger.exception(err)
+        try:
+            TagsWorker.update_series(self.od_client, self.media_cache, self.tags, self.priority_tag, self.series_updated.emit)
         except Exception as err:
             CustomLogger.logger.exception(err)
         finally:
@@ -567,6 +578,148 @@ class TagsWorker :
 
     # How many on-loan books have been found missing from each tag (by tag uuid) since the plugin started, see add_missing_loans
     missing_loan_counts : ClassVar[Dict[str, int]] = {}
+
+    series_cache : ClassVar[Optional[Dict[str, str]]] = None    # title id -> series, kept on disk as a book's series rarely changes
+    series_cache_lock : ClassVar[Lock] = Lock()
+
+    @classmethod
+    def _series_cache_path(cls) -> Any :
+        return PLUGIN_DIR.joinpath(f"{PLUGIN_NAME}.series.json")
+
+    @classmethod
+    def _get_series_cache(cls) -> Dict[str, str] :
+        with cls.series_cache_lock :
+            if cls.series_cache is None :
+                cls.series_cache = {}
+                try :
+                    path = cls._series_cache_path()
+                    if path.exists() :
+                        with open(path, "r", encoding="utf-8") as file :
+                            loaded = json.load(file)
+                        if isinstance(loaded, dict) :
+                            cls.series_cache = {str(k): v for k, v in loaded.items() if isinstance(v, str)}
+                except Exception as err :
+                    CustomLogger.logger.warning("Unable to read the series cache : %s", err)
+            return cls.series_cache
+
+    @classmethod
+    def _save_series_cache(cls) -> None :
+        with cls.series_cache_lock :
+            if cls.series_cache is None :
+                return
+            try :
+                path = cls._series_cache_path()
+                temp = path.with_name(path.name + ".tmp")
+                with open(temp, "w", encoding="utf-8") as file :
+                    json.dump(cls.series_cache, file)
+                os.replace(temp, path)
+            except Exception as err :
+                CustomLogger.logger.warning("Unable to save the series cache : %s", err)
+
+    @classmethod
+    def clear_series_cache(cls) -> None :
+        with cls.series_cache_lock :
+            cls.series_cache = {}
+        try :
+            cls._series_cache_path().unlink()
+        except FileNotFoundError :
+            pass
+        except Exception as err :
+            CustomLogger.logger.warning("Unable to delete the series cache : %s", err)
+
+    @classmethod
+    def update_series(cls, od_client : OverDriveClient, media_cache : Optional[SimpleCache], tags : List[LibbyTag],
+                      priority_tag : Optional[LibbyTag] = None, progress : Optional[Callable[[], None]] = None) -> None :
+        """
+        Fills in LibbyTagging.series for every tagged book in the given tags that doesn't have it yet.
+        The tags api doesn't return the series, so it comes from (in order) the series cache on disk, the media
+        cache, or the OverDrive media details, which are fetched in bulk.
+
+        The books of priority_tag (the tag being displayed) are done first, then progress() is called so that the
+        GUI can show them while the other tags are still being fetched.
+
+        Timings are reported on the Debug tab, so that it can be decided if this is worth the cost.
+        """
+        from .models import get_series      # imported here as models.py imports from the data classes
+
+        start = timer()
+        priority_uuid = priority_tag.uuid if priority_tag else None
+        priority_ids : Dict[str, None] = {}     # dicts, rather than sets, to keep the order
+        other_ids : Dict[str, None] = {}
+        by_title : Dict[str, List[LibbyTagging]] = {}
+        for tag in tags :
+            if not tag or not tag.taggings :
+                continue
+            for tagging in list(tag.taggings) :     # a copy, as the GUI thread may replace the taggings while we run
+                if tagging.series is None :
+                    title_id = str(tagging.titleId)
+                    by_title.setdefault(title_id, []).append(tagging)
+                    (priority_ids if tag.uuid == priority_uuid else other_ids)[title_id] = None
+        for title_id in priority_ids :
+            other_ids.pop(title_id, None)
+
+        if not by_title :
+            return
+
+        disk_cache = cls._get_series_cache()
+        max_per_call = OverDriveClient.MAX_PER_PAGE
+
+        def set_series(title_id : str, series : str) -> None :
+            for tagging in by_title.get(title_id, []) :
+                tagging.series = series
+
+        def process(title_ids : List[str], description : str) -> None :
+            group_start = timer()
+            disk_hits = 0
+            media_hits = 0
+            to_fetch : List[str] = []
+            for title_id in title_ids :
+                if title_id in disk_cache :
+                    disk_hits += 1
+                    set_series(title_id, disk_cache[title_id])
+                    continue
+                media = media_cache.get(title_id) if media_cache is not None else None
+                if media :
+                    media_hits += 1
+                    series = get_series(media, truncate=False)
+                    disk_cache[title_id] = series
+                    set_series(title_id, series)
+                else :
+                    to_fetch.append(title_id)
+
+            calls = 0
+            failed = 0
+            fetch_start = timer()
+            for i in range(0, len(to_fetch), max_per_call) :
+                chunk = to_fetch[i : i + max_per_call]
+                try :
+                    calls += 1
+                    result = od_client.media_bulk(chunk)
+                except Exception as err :
+                    failed += len(chunk)
+                    CustomLogger.logger.exception(err)
+                    continue
+                for media in result or [] :
+                    if isinstance(media, dict) and media.get("id") is not None :
+                        title_id = str(media["id"])
+                        series = get_series(media, truncate=False)
+                        disk_cache[title_id] = series
+                        set_series(title_id, series)
+            fetch_time = timer() - fetch_start
+
+            if to_fetch :
+                cls._save_series_cache()    # so that an interrupted run keeps what it has done
+            LibbyTagsClass.save_timing_info(
+                "update_series %s took %f seconds : %d titles, %d from series cache, %d from media cache, %d fetched in %d media_bulk calls (%f seconds), %d failed",
+                description, timer() - group_start, len(title_ids), disk_hits, media_hits, len(to_fetch) - failed, calls, fetch_time, failed)
+
+        if priority_ids :
+            process(list(priority_ids), "for the displayed tag")
+            if progress :
+                progress()
+        if other_ids :
+            process(list(other_ids), "for the other tags")
+        LibbyTagsClass.save_timing_info("update_series total %f seconds", timer() - start)
 
     @classmethod
     def update_wait_days(cls, od_client : OverDriveClient, library_key_for, tags : List[LibbyTag]) -> None :
