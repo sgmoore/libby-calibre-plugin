@@ -164,7 +164,22 @@ class LoansDialogMixin(BaseDialogMixin):
             self.hide_book_already_in_lib_checkbox, widget_row_pos, 0, 1, 2
         )
 
-        # Create empty calibre book 
+        # Return button
+        self.return_btn = DefaultQPushButton(
+            _("Return loan"), self.resources[PluginImages.Return], self
+        )
+        self.return_btn.setToolTip(_("Return the selected loans"))
+        self.return_btn.setEnabled(False)  # until a row is selected
+        self.return_btn.clicked.connect(self.return_btn_clicked)
+        widget.layout.addWidget(
+            self.return_btn,
+            widget_row_pos,
+            self.view_hspan - 3,
+        )
+        # A model reset (e.g. on a sync) clears the selection without emitting selectionChanged
+        self.loans_search_proxy_model.modelReset.connect(self.update_return_button)
+
+        # Create empty calibre book
         self.empty_book_btn = DefaultQPushButton(
             ("Create empty entry in calibre"), None, self
         )
@@ -249,6 +264,7 @@ class LoansDialogMixin(BaseDialogMixin):
 
     def loans_view_selection_model_selectionchanged(self, selected, deselected):
         self.updateDownloadButtonText()
+        self.update_return_button()
         selection_model = self.loans_view.selectionModel()
         if not selection_model.hasSelection():
             return
@@ -270,6 +286,20 @@ class LoansDialogMixin(BaseDialogMixin):
                 + ")"
             )
         self.status_bar.showMessage(status_bar_msg, 3000)
+
+    def update_return_button(self):
+        count = len(self.loans_view.selectionModel().selectedRows())
+        self.return_btn.setEnabled(count > 0)
+        self.return_btn.setText(
+            ngettext("Return {n} loan", "Return {n} loans", count).format(n=count)
+            if count > 1
+            else _("Return loan")
+        )
+
+    def return_btn_clicked(self):
+        indices = self.loans_view.selectionModel().selectedRows()
+        if indices:
+            self.return_action_triggered(indices)
 
     def updateDownloadButtonText(self) :
         # Default action is open in libbyapp   
