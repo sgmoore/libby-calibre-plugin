@@ -15,7 +15,9 @@ from qt.core import (
     QAbstractItemView,
     QApplication,
     QFont,
+    QHeaderView,
     QLabel,
+    QMenu,
     QMouseEvent,
     QPushButton,
     QTableView,
@@ -64,7 +66,18 @@ class DefaultQTableView(QTableView):
         self.setTabKeyNavigation(False)  # prevents tab key being stuck in view
         self.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.setContextMenuPolicy(Qt.CustomContextMenu)
+        # Header context menu: allows the automatic column sizing to be switched
+        # off so that columns can be resized manually.
+        header = self.horizontalHeader()
+        header.setContextMenuPolicy(Qt.CustomContextMenu)
+        header.customContextMenuRequested.connect(self._header_context_menu)
 
+    def _header_context_menu(self, position):
+        header = self.horizontalHeader()
+        menu = QMenu(self)
+        action = menu.addAction("Allow Columns to be resized")
+        if menu.exec_(header.mapToGlobal(position)) == action:
+            header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
 
 class DefaultQPushButton(QPushButton):
     def __init__(self, text, icon=None, parent=None):

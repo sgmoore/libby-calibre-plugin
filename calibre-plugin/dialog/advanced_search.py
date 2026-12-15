@@ -27,9 +27,6 @@ from qt.core import (
     QThread,
     QWidget,
     Qt,
-    QHeaderView,
-    QMenu,
- 
 )
 
 from .base_search import SearchBaseDialog
@@ -246,11 +243,6 @@ class AdvancedSearchDialogMixin(SearchBaseDialog):
         widget_row_pos += 1
 
 
-        # Enable header context menu
-        horizontal_header.setContextMenuPolicy(Qt.CustomContextMenu)
-        horizontal_header.customContextMenuRequested.connect(self.header_context_menu)
-
-
 
         if hasattr(self, "search_tab_index"):
             self.toggle_advsearch_mode_btn = DefaultQPushButton(
@@ -308,18 +300,6 @@ class AdvancedSearchDialogMixin(SearchBaseDialog):
         self.hold_removed.connect(self.hold_removed_advsearch)
 
 
-    # Normally the columns on the search results are re-sized automatically, but occasionally I have seen this fail, 
-    # so this is a last resort option to allowed you to resize them manually.
-
-    def header_context_menu(self, position):
-        # Create a context menu
-        menu = QMenu()
-        action = menu.addAction("Allow Columns to be resized")
-        selected_action = menu.exec_(self.adv_search_results_view.horizontalHeader().mapToGlobal(position))
-        
-        if selected_action == action:
-            self.adv_search_results_view.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
- 
     def toggle_advsearch_mode_btn_clicked(self):
         if hasattr(self, "search_tab_index"):
             PREFS[PreferenceKeys.SEARCH_MODE] = SearchMode.BASIC
