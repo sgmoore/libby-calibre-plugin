@@ -1522,10 +1522,11 @@ class LibbyTaggedBooksModel(LibbyModel):
             
             if col == 5:
                 # filled in by a background thread, so blank until then
+                # not truncated: the column sizes itself to its contents
                 series = tagged_book.series or ""
-                if role == LibbyModel.DisplaySortRole or not series :
-                    return series
-                return truncate_for_display(series)
+                if DEMO_MODE and series and role != LibbyModel.DisplaySortRole:
+                    return obfuscate_name(series)
+                return series
             if col == 6:
                 wait_days = tagged_book.waitDays
                 if wait_days is None :
