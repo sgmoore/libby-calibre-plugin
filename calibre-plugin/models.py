@@ -109,7 +109,7 @@ def unsafe_get_series(book:Dict , truncate:bool) -> str:
     
     seriesName = ds.get("seriesName").strip()
     if truncate :
-        seriesName = truncate_for_display(seriesName)
+        seriesName = truncate_for_display(seriesName, obfuscate=False)
     
     seriesNo = ds.get("readingOrder")
     if seriesNo is None or seriesNo == "" :
@@ -266,13 +266,14 @@ def is_valid_type(media: Dict, include_provisional=False) -> bool:
     return True
 
 
-def truncate_for_display(text: str, text_length: int = 30, width: int = 0, font=None):
+def truncate_for_display(text: str, text_length: int = 30, width: int = 0, font=None, obfuscate: bool = True):
     if not width:
         width = text_length * 7
     if not max(0, width or 0):
         width = 200
     txt = elided_text(text, font=font, width=width, pos="right")
-    return txt if not DEMO_MODE else obfuscate_name(txt)
+    # obfuscate=False is for text that is fine to show in demo mode, eg series and tags
+    return txt if not (DEMO_MODE and obfuscate) else obfuscate_name(txt)
 
 
 LOAN_TYPE_TRANSLATION = {
@@ -1372,7 +1373,7 @@ class LibbySearchModel(LibbyModel):
             tags_text = self.get_tags_text(media)
             if role == LibbyModel.DisplaySortRole:
                 return tags_text.casefold()
-            return truncate_for_display(tags_text, text_length=25)
+            return truncate_for_display(tags_text, text_length=25, obfuscate=False)
 
         return None
 
@@ -1523,10 +1524,7 @@ class LibbyTaggedBooksModel(LibbyModel):
             if col == 5:
                 # filled in by a background thread, so blank until then
                 # not truncated: the column sizes itself to its contents
-                series = tagged_book.series or ""
-                if DEMO_MODE and series and role != LibbyModel.DisplaySortRole:
-                    return obfuscate_name(series)
-                return series
+                return tagged_book.series or ""
             if col == 6:
                 wait_days = tagged_book.waitDays
                 if wait_days is None :

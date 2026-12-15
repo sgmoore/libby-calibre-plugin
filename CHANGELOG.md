@@ -1,5 +1,19 @@
 # Changelog
 
+Beta 0.3.105 - 2026-12-15
+ - New : Added a Libby Tags tab to view and borrow tagged books, and the Borrowed tag is kept up to date
+ - New : Added an option to the search screen to tag a book, including adding this to your wishlist.
+ - New : The search screen results will also show if a book is already tagged including books tagged as borrowed
+ - New : The search screen results also show if a book is currently on loan or on hold.
+ - New : Added a Return button to the Loans tab
+ - New : The "Allow Columns to be resized" option (right-click a column header) is now available in all tabs, not just Advanced Search
+ - New : Download watcher: after opening a book in the browser the plugin watches the downloads folder for the file and imports it (thanks to spudone, see https://github.com/sgmoore/libby-calibre-plugin/pull/18)
+ - New : Options to automatically create an entry in calibre after borrowing and import the book, to automatically download books via the website, and to automatically open audiobooks in your browser after borrowing
+ - New : Downloads folder setting (defaults to ~/Downloads)
+ 
+ - Fix : Fixed crash borrowing a tagged book with no card id
+ - Fix : Logging for jobs is now shown if you select 'Show job details'
+ 
 Version 0.3.0 - 2026-02-09 
  - Fix : Fixed another issue sorting by wait days
  - Fix : Fix for issue with custom column names (see https://github.com/sgmoore/libby-calibre-plugin/issues/12)

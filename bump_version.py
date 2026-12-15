@@ -40,7 +40,8 @@ def run(src_file: str, new_version: str):
                 f"\n* after:\t{new_line.strip()}"
             )
             f_out.write(new_line)
-    temp_path.rename(src_file)
+    # replace() overwrites an existing target on Windows too, rename() does not
+    temp_path.replace(src_file)
 
 
 if __name__ == "__main__":
