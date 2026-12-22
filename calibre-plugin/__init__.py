@@ -26,7 +26,7 @@ if TYPE_CHECKING:
 
 load_translations()
  
-__version__ = (0, 3, 105)
+__version__ = (0, 3, 106)
 PLUGIN_NAME = "overdrive_libby"
 PLUGIN_ICON = "images/plugin.svg"
 PLUGINS_FOLDER_NAME = "plugins"

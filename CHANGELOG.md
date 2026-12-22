@@ -1,5 +1,12 @@
 # Changelog
 
+Beta 0.3.106 - 2026-12-22
+ - New : Added a "Log in with browser..." button to the settings, which opens libbyapp.com in a browser window so you can log in without needing a setup code. The setup code is still available as a fallback.
+ - New : The defaults for new setups have changed. "Include titles without downloadable formats" is now on and "Hide unavailable holds" is now off. Existing settings are not changed.
+
+ - Fix : Fixed the Return key not starting a search after switching between basic and advanced search (see https://github.com/sgmoore/libby-calibre-plugin/issues/11)
+ - Fix : Fixed crash opening the plugin when Libby Tags is disabled
+
 Beta 0.3.105 - 2026-12-15
  - New : Added a Libby Tags tab to view and borrow tagged books, and the Borrowed tag is kept up to date
  - New : Added an option to the search screen to tag a book, including adding this to your wishlist.
