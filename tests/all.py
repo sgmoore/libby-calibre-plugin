@@ -9,7 +9,7 @@ class RunnableTests(unittest.TestCase):
     
     @classmethod
     def run_tests(cls):  
-        suite = unittest.makeSuite(cls)
+        suite = unittest.TestLoader().loadTestsFromTestCase(cls)
         _run_tests_for_suite(suite)
 
 

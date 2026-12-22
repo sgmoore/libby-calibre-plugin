@@ -277,6 +277,17 @@ class ConfigWidget(QWidget):
 
         libby_layout.addRow(self.libby_setup_code_lbl, self.libby_setup_code_txt)
 
+        # Log in using an embedded browser instead of typing a setup code
+        from .dialog.web_login import web_login_available
+
+        if web_login_available():
+            self.web_login_btn = QPushButton(_("Log in with browser..."), self)
+            self.web_login_btn.setToolTip(
+                _("Log in to libbyapp.com in a browser window. If this does not work, use a setup code instead.")
+            )
+            self.web_login_btn.clicked.connect(self.web_login_btn_clicked)
+            libby_layout.addRow(self.web_login_btn)
+
         if is_configured:
             generate_code_layout = QHBoxLayout()
             self.generate_code_btn = QPushButton(_("Generate Setup Code"), self)
@@ -968,7 +979,17 @@ class ConfigWidget(QWidget):
   
         return True
 
-    def validate_setup_code(self, setup_code) :            
+    def web_login_btn_clicked(self):
+        from .dialog.web_login import LibbyWebLoginDialog
+
+        dlg = LibbyWebLoginDialog(self)
+        if dlg.exec() and dlg.token:
+            # A token is long, so validate_setup_code() will treat it as a pasted token
+            # and verify it when settings are saved, exactly like a manually pasted one.
+            self.libby_setup_code_txt.setText(dlg.token)
+            self.libby_setup_status_lbl.setText(_("Logged in - press OK to save"))
+
+    def validate_setup_code(self, setup_code) :
         from .libby import LibbyClient
 
         libby_client = LibbyClient(
