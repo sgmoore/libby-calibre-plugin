@@ -390,17 +390,23 @@ class OverdriveLibbyDialog(
             self.search_for(f"{title} {author}".strip())
 
     def toggle_search_mode(self, search_mode: str):
-        # this doesn't seem to work when toggling between basic and advance
+        # The Return key presses the dialog's default button. setAutoDefault() alone does not change which
+        # button that is once the dialog has been shown, so the previous mode's (now hidden) Search button
+        # would stay the default. Clear the old one first, then explicitly make the new one the default.
         if search_mode == SearchMode.BASIC:
-            if hasattr(self, "adv_search_btn"):
-                self.adv_search_btn.setAutoDefault(False)
-            if hasattr(self, "search_btn"):
-                self.search_btn.setAutoDefault(True)
+            old_btn = getattr(self, "adv_search_btn", None)
+            new_btn = getattr(self, "search_btn", None)
         elif search_mode == SearchMode.ADVANCED:
-            if hasattr(self, "search_btn"):
-                self.search_btn.setAutoDefault(False)
-            if hasattr(self, "adv_search_btn"):
-                self.adv_search_btn.setAutoDefault(True)
+            old_btn = getattr(self, "search_btn", None)
+            new_btn = getattr(self, "adv_search_btn", None)
+        else:
+            old_btn = new_btn = None
+        if old_btn is not None:
+            old_btn.setDefault(False)
+            old_btn.setAutoDefault(False)
+        if new_btn is not None:
+            new_btn.setAutoDefault(True)
+            new_btn.setDefault(True)
 
         if (
             search_mode == SearchMode.ADVANCED
