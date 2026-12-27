@@ -129,6 +129,9 @@ class LibbyClient(object):
 
         self.timeout = timeout
         self.identity_token = identity_token
+        # If False, a new chip is kept on this client only and not saved to the preferences.
+        # Used while logging in, until we know that the account has a library card.
+        self.persist_token = kwargs.pop("persist_token", True)
         self.max_retries = max_retries
         self.user_agent = kwargs.pop("user_agent", USER_AGENT)
         self.api_base = "https://sentry.libbyapp.com/"
@@ -603,7 +606,8 @@ class LibbyClient(object):
         )
         if update_internal_token and res.get("identity"):
             self.identity_token = res["identity"]
-            PREFS[PreferenceKeys.LIBBY_TOKEN] = res["identity"]
+            if self.persist_token:
+                PREFS[PreferenceKeys.LIBBY_TOKEN] = res["identity"]
 
         return res
 

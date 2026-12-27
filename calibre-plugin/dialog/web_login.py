@@ -37,6 +37,12 @@ if TYPE_CHECKING:
     from calibre.utils.localization import _
 
 LIBBY_LOGIN_URL = "https://libbyapp.com/"
+# Goes straight to the screen offering "Display Setup Code". This is an internal Libby route,
+# so it may change. Libby does not return a 404 for a route it does not know, it redirects
+# elsewhere, so we check where we ended up and fall back to LIBBY_LOGIN_URL.
+LIBBY_RECOVER_PATH = "/interview/authenticate/recover"
+LIBBY_RECOVER_URL = "https://libbyapp.com" + LIBBY_RECOVER_PATH + "#choose-method"
+ROUTE_CHECK_DELAY_MS = 5000
 LOCAL_STORAGE_KEY = "dewey:sentry.identity"
 POLL_INTERVAL_MS = 1500
 
@@ -132,9 +138,11 @@ class LibbyWebLoginDialog(QDialog):
         self.resize(520, 780)
 
         layout = QVBoxLayout(self)
-        self.status_lbl = QLabel(
-            _("Log in to Libby below and add your library card if asked. This window closes automatically when you are done.")
+        self._instructions = _(
+            'Select "Display Setup Code" below, then enter that code in Libby on a device that is already '
+            "set up with your library card. This window closes automatically when you are done."
         )
+        self.status_lbl = QLabel(self._instructions)
         self.status_lbl.setWordWrap(True)
         layout.addWidget(self.status_lbl)
 
@@ -166,13 +174,42 @@ class LibbyWebLoginDialog(QDialog):
         self.timer.timeout.connect(self._poll_local_storage)
         self.timer.start()
 
-        self.view.load(self._qurl(LIBBY_LOGIN_URL))
+        self._route_checked = False
+        self.route_timer = QTimer(self)
+        self.route_timer.setSingleShot(True)
+        self.route_timer.setInterval(ROUTE_CHECK_DELAY_MS)
+        self.route_timer.timeout.connect(self._check_route)
+        self.page.loadFinished.connect(self._on_first_load)
+        self.view.load(self._qurl(LIBBY_RECOVER_URL))
 
     @staticmethod
     def _qurl(url: str):
         from qt.core import QUrl
 
         return QUrl(url)
+
+    # --- falling back if the setup code screen has moved -------------------------------
+    def _on_first_load(self, ok: bool):
+        if self._route_checked:
+            return
+        self._route_checked = True
+        if ok:
+            # Libby redirects from script, some time after the page itself has loaded
+            self.route_timer.start()
+        else:
+            self._use_fallback()
+
+    def _check_route(self):
+        if not self.page.url().path().startswith(LIBBY_RECOVER_PATH):
+            self._use_fallback()
+
+    def _use_fallback(self):
+        CustomLogger.logger.warning("Libby setup code screen not available, using the Libby home page")
+        self._instructions = _(
+            "Log in to Libby below and add your library card if asked. This window closes automatically when you are done."
+        )
+        self.status_lbl.setText(self._instructions)
+        self.view.load(self._qurl(LIBBY_LOGIN_URL))
 
     # --- finding the token -------------------------------------------------------------
     def _poll_local_storage(self):
@@ -203,6 +240,7 @@ class LibbyWebLoginDialog(QDialog):
                 identity_token=token,
                 timeout=PREFS[PreferenceKeys.NETWORK_TIMEOUT],
                 max_retries=PREFS[PreferenceKeys.NETWORK_RETRY],
+                persist_token=False,
             )
             ok = client.is_logged_in()
         except Exception as err:  # noqa
@@ -215,13 +253,14 @@ class LibbyWebLoginDialog(QDialog):
             self.token = token
             self.accept()
         else:
-            self.status_lbl.setText(
-                _("Waiting for you to log in to Libby and add a library card. This window closes automatically when you are done.")
-            )
+            self.status_lbl.setText(self._instructions)
 
     # --- cleanup -----------------------------------------------------------------------
     def done(self, result):
         self.timer.stop()
+        self.route_timer.stop()
+        # Closing the dialog can finish a pending load, which must not start a fallback.
+        self._route_checked = True
         # The page must be destroyed before its profile.
         self.view.setPage(None)
         self.page.deleteLater()

@@ -1,5 +1,15 @@
 # Changelog
 
+Beta 0.3.107 - 2026-12-27
+ - New : The settings page now explains how to log in using your browser or the Libby app, and the button has been renamed to "Log in with calibre's internal browser"
+ - New : The internal browser now opens on the screen with the "Display Setup Code" option
+ - New : The setup code box is now in an "Alternative method" section, which is hidden while you use the internal browser, with a "How do I get this?" link
+ - New : The Help link on the settings page now opens the setup guide
+ 
+ - Fix : Fixed the plugin showing as configured, but not showing anything, when logging in to an account with no library cards
+ - Fix : A failed login no longer replaces your existing login
+ - Fix : The setup code box no longer shows 00000000 after logging in
+
 Beta 0.3.106 - 2026-12-22
  - New : Added a "Log in with browser..." button to the settings, which opens libbyapp.com in a browser window so you can log in without needing a setup code. The setup code is still available as a fallback.
  - New : The defaults for new setups have changed. "Include titles without downloadable formats" is now on and "Hide unavailable holds" is now off. Existing settings are not changed.

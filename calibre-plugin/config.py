@@ -9,6 +9,7 @@
 #
 # Now being maintained at https://github.com/sgmoore/libby-calibre-plugin
 #
+import threading
 import time
 from typing import Tuple
 from enum import IntEnum
@@ -35,6 +36,7 @@ from qt.core import (
     QLabel,
     QLineEdit,
     QPushButton,
+    QSpacerItem,
     QSpinBox,
     QTabWidget,
     QTextEdit,
@@ -42,6 +44,7 @@ from qt.core import (
     QWidget,
     Qt,
     QTimer,
+    pyqtSignal,
     # QRegularExpressionValidator,
     # QRegularExpression,
 )
@@ -201,7 +204,13 @@ PREFS.defaults[PreferenceKeys.BORROW_ACTION_OTHERS] = BorrowActions.BORROW
 PREFS.defaults[PreferenceKeys.PREFER_OVERDRIVE_WEBSITES] = False
 PREFS.defaults[PreferenceKeys.ENABLE_LIBBY_TAGS] = False
 
+# Saved as the setup code when logging in with a token, where there is no real setup code
+TOKEN_LOGIN_SETUP_CODE = "00000000"
+
 class ConfigWidget(QWidget):
+    # the saved token works, but its account has no library cards
+    no_cards_found = pyqtSignal()
+
     def __init__(self, plugin_action):
         super().__init__()
         self.layout = QVBoxLayout()
@@ -242,48 +251,39 @@ class ConfigWidget(QWidget):
             f"font-weight: bold; color: {PluginColors.Green if is_configured else PluginColors.Red};"
         )
         libby_layout.addRow(self.libby_setup_status_lbl)
+        if is_configured:
+            # a token alone is not enough, so check it in the background
+            self.no_cards_found.connect(self.show_no_cards)
+            threading.Thread(target=self._check_for_cards, daemon=True).start()
 
-        # Libby Setup Code
-        self.libby_setup_code_lbl = QLabel(
-            '<a href="https://libbyapp.com/interview/authenticate/setup-code">'
-            + PreferenceTexts.LIBBY_SETUP_CODE
-            + "</a>"
-        )
-        self.libby_setup_code_lbl.setTextFormat(Qt.RichText)
-        self.libby_setup_code_lbl.setOpenExternalLinks(True)
-        self.libby_setup_code_lbl.setMinimumWidth(150)
-        self.libby_setup_code_txt = QLineEdit(self)
-        self.libby_setup_code_txt.setToolTip(
-            _("To generate a setup code, Click on the link to the left and select the option to configure sonos speakers")
-        )
-        self.libby_setup_code_txt.setPlaceholderText(
-            PreferenceTexts.LIBBY_SETUP_CODE_DESC
-        )
-        # Disable regular expression to allow us to paste in a token from the website.
-        # self.libby_setup_code_txt.setValidator(
-        #    QRegularExpressionValidator(QRegularExpression(r"\d{8}"))
-        #)
-
-        if not DEMO_MODE:
-            self.libby_setup_code_txt.setText(PREFS[PreferenceKeys.LIBBY_SETUP_CODE])
-            if (PREFS[PreferenceKeys.LIBBY_SETUP_CODE] == '') :
-                try :
-                    clipboard = QApplication.clipboard()
-                    clip = clipboard.text()
-                    if (clip.find('Bearer') != -1 or clip.find('"libby_token"') != -1) :
-                        self.libby_setup_code_txt.setText(clip)
-                except Exception as err :
-                    CustomLogger.logger.warning("Could not monitor clipboard : %s", err)
-
-        libby_layout.addRow(self.libby_setup_code_lbl, self.libby_setup_code_txt)
-
-        # Log in using an embedded browser instead of typing a setup code
         from .dialog.web_login import web_login_available
 
+        # Log in using an embedded browser, with a setup code entered on a device
+        # that is already logged in to Libby
         if web_login_available():
-            self.web_login_btn = QPushButton(_("Log in with browser..."), self)
+            instructions_lbl = QLabel(
+                "<p>"
+                + _("You need to already have a Libby account, and be logged in to it in your web browser or in the Libby app on a phone or tablet.")
+                + "</p><p>"
+                + _("First, get Libby ready to accept a setup code:")
+                + "</p><ul><li>"
+                + _('<b>In your browser:</b> click the <a href="{url}">Libby setup code</a> link, then return to this plugin.').format(
+                    url="https://libbyapp.com/interview/authenticate/setup-code"
+                )
+                + "</li><li>"
+                + _('<b>In the Libby app:</b> choose "Copy to another device" from the main menu.')
+                + "</li></ul><p>"
+                + _('Both should ask you to enter a setup code. Now click the button below, select "Display Setup Code", and enter the code it shows into your normal browser or Libby app.')
+                + "</p>"
+            )
+            instructions_lbl.setTextFormat(Qt.RichText)
+            instructions_lbl.setWordWrap(True)
+            instructions_lbl.setOpenExternalLinks(True)
+            libby_layout.addRow(instructions_lbl)
+
+            self.web_login_btn = QPushButton(_("Log in with calibre's internal browser"), self)
             self.web_login_btn.setToolTip(
-                _("Log in to libbyapp.com in a browser window. If this does not work, use a setup code instead.")
+                _("Log in to libbyapp.com in a browser window. If this does not work, use the alternative method below.")
             )
             self.web_login_btn.clicked.connect(self.web_login_btn_clicked)
             libby_layout.addRow(self.web_login_btn)
@@ -308,7 +308,7 @@ class ConfigWidget(QWidget):
 
         # Help label
         self.help_lbl = QLabel(
-            '<a style="padding: 0 4px;" href="https://github.com/sgmoore/libby-calibre-plugin#setup">'
+            '<a style="padding: 0 4px;" href="https://sgmoore.github.io/libby-calibre-plugin/docs/Setup.html">'
             + _c("Help")
             + "</a>"
         )
@@ -316,6 +316,53 @@ class ConfigWidget(QWidget):
         self.help_lbl.setTextFormat(Qt.RichText)
         self.help_lbl.setOpenExternalLinks(True)
         libby_layout.addRow(self.help_lbl)
+
+        # Alternative method: type or paste a setup code or token
+        self.alternative_group = QGroupBox(
+            _("Alternative method, if the above does not work")
+            if web_login_available()
+            else _("Log in with a setup code or token")
+        )
+        alternative_layout = QFormLayout(self.alternative_group)
+        alternative_layout.setFieldGrowthPolicy(QFormLayout.ExpandingFieldsGrow)
+        # leave a clear gap between this and the section above
+        libby_layout.addItem(QSpacerItem(0, 30))
+        libby_layout.addRow(self.alternative_group)
+
+        self.libby_setup_code_lbl = QLabel(PreferenceTexts.LIBBY_SETUP_CODE)
+        self.libby_setup_code_lbl.setMinimumWidth(150)
+        self.libby_setup_code_txt = QLineEdit(self)
+        self.libby_setup_code_txt.setPlaceholderText(
+            PreferenceTexts.LIBBY_SETUP_CODE_DESC
+        )
+        # Disable regular expression to allow us to paste in a token from the website.
+        # self.libby_setup_code_txt.setValidator(
+        #    QRegularExpressionValidator(QRegularExpression(r"\d{8}"))
+        #)
+
+        if not DEMO_MODE:
+            saved_code = PREFS[PreferenceKeys.LIBBY_SETUP_CODE]
+            if saved_code != TOKEN_LOGIN_SETUP_CODE:
+                self.libby_setup_code_txt.setText(saved_code)
+            if (PREFS[PreferenceKeys.LIBBY_SETUP_CODE] == '') :
+                try :
+                    clipboard = QApplication.clipboard()
+                    clip = clipboard.text()
+                    if (clip.find('Bearer') != -1 or clip.find('"libby_token"') != -1) :
+                        self.libby_setup_code_txt.setText(clip)
+                except Exception as err :
+                    CustomLogger.logger.warning("Could not monitor clipboard : %s", err)
+
+        alternative_layout.addRow(self.libby_setup_code_lbl, self.libby_setup_code_txt)
+
+        token_help_lbl = QLabel(
+            '<a href="https://sgmoore.github.io/libby-calibre-plugin/docs/token.html">'
+            + _("How do I get this?")
+            + "</a>"
+        )
+        token_help_lbl.setTextFormat(Qt.RichText)
+        token_help_lbl.setOpenExternalLinks(True)
+        alternative_layout.addRow("", token_help_lbl)
 
         # ------------------------------------ LOANS TAB ------------------------------------
         loan_layout = QFormLayout()
@@ -983,11 +1030,16 @@ class ConfigWidget(QWidget):
         from .dialog.web_login import LibbyWebLoginDialog
 
         dlg = LibbyWebLoginDialog(self)
+        # so that the code shown by the browser isn't pasted into the setup code box by mistake
+        self.alternative_group.setVisible(False)
         if dlg.exec() and dlg.token:
             # A token is long, so validate_setup_code() will treat it as a pasted token
             # and verify it when settings are saved, exactly like a manually pasted one.
             self.libby_setup_code_txt.setText(dlg.token)
             self.libby_setup_status_lbl.setText(_("Logged in - press OK to save"))
+        else:
+            # it didn't work, so offer the alternative method again
+            self.alternative_group.setVisible(True)
 
     def validate_setup_code(self, setup_code) :
         from .libby import LibbyClient
@@ -995,8 +1047,10 @@ class ConfigWidget(QWidget):
         libby_client = LibbyClient(
             timeout=PREFS[PreferenceKeys.NETWORK_TIMEOUT],
             max_retries=PREFS[PreferenceKeys.NETWORK_RETRY],
+            # don't replace the saved token until we know that this one has a library card
+            persist_token=False,
         )
-        chip_res = libby_client.get_chip()
+        libby_client.get_chip()
 
         # If the setup code is longer than 100 characters then assume it is a valid token extracted from the libbyapp.com website
         # If the code is prefixed by Bearer or Authorization: or even "libby_token": then we should remove the prefix
@@ -1010,8 +1064,7 @@ class ConfigWidget(QWidget):
                 .removeprefix('"').strip()
                 .removesuffix('"').strip()                    
             )
-            chip_res["identity"] =  libby_client.identity_token 
-            setup_code = "00000000"  # We don't have a real setup_code, but this will avoid the 'libby not configured' messages
+            setup_code = TOKEN_LOGIN_SETUP_CODE  # We don't have a real setup_code, but this will avoid the 'libby not configured' messages
         else :
             if (not LibbyClient.is_valid_sync_code(setup_code)):                
                 error_dialog(
@@ -1027,16 +1080,45 @@ class ConfigWidget(QWidget):
         if libby_client.is_logged_in():
             CustomLogger.logger.warning("libby_client.is_logged_in() returns true")
             PREFS[PreferenceKeys.LIBBY_SETUP_CODE] = setup_code
-            PREFS[PreferenceKeys.LIBBY_TOKEN] = chip_res["identity"]
+            PREFS[PreferenceKeys.LIBBY_TOKEN] = libby_client.identity_token
             return True
         
         error_dialog(
             self,
             _("Libby Setup Code"),
-            _("Authentication failed - Could not logon"),
+            _("Authentication failed - no library cards were found. Check that you are logged in to Libby in the browser or app that you used."),
             show=True,
         )
         return False
+
+    def _check_for_cards(self):
+        # Worker thread: no Qt widgets here, only emit a signal.
+        from .libby import LibbyClient
+
+        try:
+            token = PREFS[PreferenceKeys.LIBBY_TOKEN]
+            client = LibbyClient(
+                identity_token=token,
+                timeout=PREFS[PreferenceKeys.NETWORK_TIMEOUT],
+                max_retries=PREFS[PreferenceKeys.NETWORK_RETRY],
+                persist_token=False,
+            )
+            synced_state = client.sync()
+            # Only complain if Libby answered. Being offline does not mean it is not configured.
+            if synced_state.get("result") == "synchronized" and not synced_state.get("cards"):
+                self.no_cards_found.emit()
+            elif synced_state.get("cards") and PREFS[PreferenceKeys.LIBBY_TOKEN] == token:
+                # keep the token if Libby replaced it, unless the user has since logged in again
+                PREFS[PreferenceKeys.LIBBY_TOKEN] = client.identity_token
+        except Exception as err:  # noqa
+            # includes the settings window having been closed
+            CustomLogger.logger.warning("Could not check for library cards: %s", type(err).__name__)
+
+    def show_no_cards(self):
+        if self.libby_setup_status_lbl.text() != _("Libby is configured."):
+            return  # the user has logged in again while we were checking
+        self.libby_setup_status_lbl.setText(_("No library cards found. Please log in again."))
+        self.libby_setup_status_lbl.setStyleSheet(f"font-weight: bold; color: {PluginColors.Red};")
 
     def save_settings(self):
         if DEMO_MODE:

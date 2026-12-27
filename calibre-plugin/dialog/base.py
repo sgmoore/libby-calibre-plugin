@@ -592,6 +592,11 @@ class BaseDialogMixin(QDialog):
                     8000,
                 )
 
+                if value.get("cards") == [] and not DEMO_MODE:
+                    self.status_bar.showMessage(
+                        _("No library cards found. Please log in to Libby again from the plugin settings.")
+                    )
+
                 # cards = value.get("cards", [])
                 # keys = list(set([c["advantageKey"] for c in cards]))
                 # Scrub.setLibraryKeys(keys)

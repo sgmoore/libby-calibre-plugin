@@ -1,41 +1,47 @@
 First time Setup configuration.
-This routine only needs to be done once and is required to connect to your existing libby account.
+This routine only needs to be done once and is required to connect to your existing Libby account.
 
-The recommended way is as follows.
+## Before you start
 
-*Note. If you have more than one library card, it is especially important to follow this method rather than using the option to select your library and entering your library card, otherwise you may end up with a new libby account which is linked to just one library card.*   
+You need to already have a Libby account, and be logged in to it in your web browser or in the Libby app on a phone or tablet.
 
-Make sure your normal browser is already configured to use libby.
+## Recommended method
 
-When you start the plugin the first time it will display the initial 'Not configured' screen
+When you start the plugin for the first time it will display the 'Not configured' screen
 
 ![not-configured](../images/non-configured.png)
 
-Click on the [Libby Setup Code](https://libbyapp.com/interview/authenticate/setup-code) link.
+### 1. Get Libby ready to accept a setup code
 
-This should open your normal browser and ask you to enter a setup code. This may look something like ![libby-setup-code](../images/libby-setup-code.PNG)
+Do **one** of the following.
 
-It is probably best to change your browser not to be fully maximised.
+- **In your browser:** click the [Libby setup code](https://libbyapp.com/interview/authenticate/setup-code) link, then return to the plugin.
+- **In the Libby app:** choose "Copy To Another Device" from the main menu.
 
-Then switch back to this plugin and click on the login with browser button. This will open calibre's internal browser and display the welcome page from libbyapp.com's website.
+Both should ask you to enter a setup code. In a browser it looks something like this
 
-![Setup](../images/setup1.png)
+![libby-setup-code](../images/libby-setup-code.PNG)
 
-Click on "Yes, I have a Library Card". The next screen should look like this
+If you are using your browser, it is probably best not to have it fully maximised, so that you can see it alongside calibre.
 
-![Setup](../images/setup2.png)
+### 2. Log in with calibre's internal browser
 
-It is recommended you select the 'Recover your data' option
+Switch back to the plugin and click the **Log in with calibre's internal browser** button. This opens Libby's 'Recover your data' screen
 
+![recover-your-data](../images/setup3.png)
 
-![Setup](../images/setup3.png)
-
-Click on Display setup code and it should display a screen like this
+Click on **Display Setup Code** and it should display a screen like this
 
 ![example-setup-code](../images/example-setup-code.PNG)
 
-The number changes every minute, so it will be easiest if you can see both browsers windows at the same time and you switch back to your standard browser and enter this number where it is asked for.
+### 3. Enter the code
 
-Then a few seconds later, calibre's internal browser will report that it has logged in correctly and ask you to press return to save the details
+Enter this number in your browser or Libby app, where it asked for a setup code. The number changes every minute, so enter the one currently shown.
+
+A few seconds later, calibre's internal browser will close and the plugin will report that you are logged in. Press **OK** to save the details.
 
 Once this has been completed, the plugin will be ready to use.
+
+## Alternative method
+
+If the method above does not work, you can enter a setup code or authorization token in the **Alternative method** section of the same screen, then press **OK**. See [How do I get an authorization token or setup code?](token.md)
